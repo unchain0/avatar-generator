@@ -65,8 +65,9 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 
 - Unit tests sit next to the code under `#[cfg(test)]`; HTTP behaviour goes in
   `tests/integration.rs`.
-- Coverage is gated at 99.85% of total lines and regions and 99.6% per file,
-  with `src/main.rs` excluded (`docs/coverage-policy.md`). New code ships with a
+- Coverage must be 100% of measured lines: `scripts/coverage-gate.py` fails on
+  any line without a test (`docs/coverage-policy.md`). Never lower the floor,
+  declare a residual or add an exclusion to go green. New code ships with a
   test that would fail before the change.
 - Assert behaviour, not source text.
 
@@ -74,6 +75,6 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 
 - `.github/workflows/*` secrets, the Docker base image and the CI provider.
 - DNS, Caddy and Cloudflare: deploy config lives in `unchain0/vps-light-stack`.
-- Generated files: `Cargo.lock` only through `cargo`, `coverage.json` only
+- Generated files: `Cargo.lock` only through `cargo`, `lcov.info` only
   through `cargo llvm-cov`.
 - Commits keep the author `unchain0`; no AI attribution trailers.

@@ -28,9 +28,9 @@
             <img src="/static/favicon.svg" alt="" width="28" height="28">
             <span>{{ t.app_title }}</span>
         </a>
-        <nav class="lang" aria-label="Language">
-            <button type="button" data-lang="pt-br" aria-label="Português"{% if lang == "pt-br" %} class="on" aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>PT</button>
-            <button type="button" data-lang="en" aria-label="English"{% if lang == "en" %} class="on" aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>EN</button>
+        <nav class="lang" aria-label="{{ t.lang_nav_label }}">
+            <button type="button" data-lang="pt-br" aria-label="Português (PT)"{% if lang == "pt-br" %} class="on" aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>PT</button>
+            <button type="button" data-lang="en" aria-label="English (EN)"{% if lang == "en" %} class="on" aria-pressed="true"{% else %} aria-pressed="false"{% endif %}>EN</button>
         </nav>
     </header>
 
@@ -93,7 +93,8 @@
                     </div>
                     <div class="field">
                         <label for="count">{{ t.count_label }}</label>
-                        <input type="number" id="count" name="count" min="1" max="50" value="1" required>
+                        <p class="hint" id="count-hint">{{ t.count_hint }}</p>
+                        <input type="number" id="count" name="count" min="1" max="50" value="1" required aria-describedby="count-hint">
                     </div>
                     <div class="field">
                         <label for="size">{{ t.size_label }}</label>
@@ -124,7 +125,7 @@
                 </div>
             </form>
 
-            <aside class="stage">
+            <div class="stage">
                 <div class="stage-head">
                     <span>{{ t.preview_label }}</span>
                     <span><span class="sr">{{ t.size_label }} </span><span id="previewSize">50 × 50</span></span>
@@ -136,7 +137,7 @@
                         <span>{{ t.preview_unavailable }}</span>
                     </div>
                 </div>
-            </aside>
+            </div>
         </section>
 
         <p id="status" class="status" role="status" aria-live="polite"></p>
@@ -150,15 +151,15 @@
                 </div>
             </div>
 
-            <div id="gallery" class="grid" aria-live="polite">
+            <div id="gallery" class="grid">
                 {% for avatar in avatars %}
                 <article class="card" data-id="{{ avatar.id }}">
-                    <img src="/avatar/{{ avatar.id }}" alt="{{ t.avatar_alt }} {{ avatar.seed }}" loading="lazy" width="{{ avatar.size }}" height="{{ avatar.size }}">
+                    <img src="/avatar/{{ avatar.id }}" alt="" loading="lazy" width="{{ avatar.size }}" height="{{ avatar.size }}">
                     <p class="line">{{ avatar.set }} · {{ avatar.background }} · {{ avatar.expires_at }} UTC</p>
                     <p class="seed" title="{{ avatar.seed }}">{{ avatar.seed_short }}</p>
                     <div class="card-act">
-                        <a class="download" href="/download/{{ avatar.id }}" download>{{ t.download }}</a>
-                        <button type="button" class="remove" data-delete="{{ avatar.id }}">{{ t.delete }}</button>
+                        <a class="download" href="/download/{{ avatar.id }}" download aria-label="{{ t.download }} avatar {{ avatar.seed_short }}">{{ t.download }}</a>
+                        <button type="button" class="remove" data-delete="{{ avatar.id }}" aria-label="{{ t.delete }} avatar {{ avatar.seed_short }}">{{ t.delete }}</button>
                     </div>
                 </article>
                 {% else %}
@@ -173,7 +174,7 @@
 
     <footer class="foot">
         <span>{{ t.footer_note }}</span>
-        <a href="https://robohash.org/" target="_blank" rel="noreferrer">robohash.org</a>
+        <a href="https://robohash.org/" target="_blank" rel="noreferrer">robohash.org<span class="sr"> {{ t.new_tab }}</span></a>
     </footer>
 
     <script src="/static/app.js" defer></script>

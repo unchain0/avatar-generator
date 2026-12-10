@@ -5,7 +5,7 @@
     --ink: #17191c;
     --muted: #5b6168;
     --line: #dcdcd4;
-    --line-strong: #a8aaa4;
+    --line-strong: #767a73;
     --accent: #1f5fd0;
     --accent-dark: #17479c;
     --danger: #8f3418;
@@ -261,6 +261,12 @@ h1 {
     color: var(--ink);
     font-size: 12px;
     font-weight: 600;
+}
+
+.hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 11px;
 }
 
 input,

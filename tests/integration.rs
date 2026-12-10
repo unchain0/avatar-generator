@@ -1069,3 +1069,110 @@ async fn warm_previews_fills_every_first_page_key() {
     assert_eq!(body, PNG);
     server.verify().await;
 }
+
+#[tokio::test]
+async fn gallery_card_has_an_empty_alt_and_each_action_names_its_avatar() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+    let body =
+        json!({"count": 1, "seed": "card", "set": "set1", "background": "none", "size": 100});
+    let (status, headers, payload) =
+        send(&app, json_request("POST", "/generate", body, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let payload: Value = serde_json::from_slice(&payload).unwrap();
+    let id = payload["avatars"][0]["id"].as_str().unwrap();
+    let short = payload["avatars"][0]["seed_short"].as_str().unwrap();
+    let cookie = session_cookie(&headers);
+
+    let (status, _, html) = send(&app, get("/", Some(&cookie))).await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8(html).unwrap();
+
+    assert!(
+        html.contains(&format!(r#"<img src="/avatar/{id}" alt="" loading="lazy""#)),
+        "the card image must be decorative; set, background and seed are text"
+    );
+    assert!(!html.contains(r#"alt="Avatar "#));
+    assert!(html.contains(&format!(r#"aria-label="Baixar avatar {short}""#)));
+    assert!(html.contains(&format!(r#"aria-label="Excluir avatar {short}""#)));
+}
+
+#[tokio::test]
+async fn quantity_label_states_the_allowed_range_in_both_languages() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+
+    let (_, _, html) = send(&app, get("/", None)).await;
+    let html = String::from_utf8(html).unwrap();
+    assert!(html.contains(r#"<p class="hint" id="count-hint">1 a 50</p>"#));
+    assert!(html.contains(r#"aria-describedby="count-hint""#));
+
+    let (_, _, html) = send(&app, get("/", Some("lang=en"))).await;
+    let html = String::from_utf8(html).unwrap();
+    assert!(html.contains(r#"<p class="hint" id="count-hint">1 to 50</p>"#));
+    assert!(html.contains(r#"<nav class="lang" aria-label="Language">"#));
+}
+
+#[tokio::test]
+async fn index_announces_the_new_tab_and_translates_the_nav_label() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+
+    let (_, _, html) = send(&app, get("/", None)).await;
+    let html = String::from_utf8(html).unwrap();
+    assert!(html.contains(r#"<nav class="lang" aria-label="Idioma">"#));
+    assert!(html.contains(r#"aria-label="Português (PT)""#));
+    assert!(html.contains("(abre em nova aba)"));
+    assert!(html.contains(r#"id="gallery" class="grid">"#));
+}
+
+fn srgb_channel(value: u8) -> f64 {
+    let channel = f64::from(value) / 255.0;
+    if channel <= 0.04045 {
+        channel / 12.92
+    } else {
+        ((channel + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn relative_luminance(hex: &str) -> f64 {
+    let channel = |index: usize| {
+        u8::from_str_radix(&hex[index..index + 2], 16).expect("two hex digits per channel")
+    };
+    0.2126 * srgb_channel(channel(0))
+        + 0.7152 * srgb_channel(channel(2))
+        + 0.0722 * srgb_channel(channel(4))
+}
+
+fn contrast_ratio(foreground: &str, background: &str) -> f64 {
+    let (a, b) = (
+        relative_luminance(foreground),
+        relative_luminance(background),
+    );
+    let (lighter, darker) = if a > b { (a, b) } else { (b, a) };
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+#[test]
+fn field_border_token_meets_the_non_text_contrast_floor() {
+    let css =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static/style.css"))
+            .expect("the stylesheet ships with the app");
+    let declaration = css
+        .lines()
+        .find(|line| line.trim_start().starts_with("--line-strong:"))
+        .expect("--line-strong is declared in :root");
+    let hex = declaration
+        .split('#')
+        .nth(1)
+        .expect("the token is a hex colour")
+        .trim_end_matches(';')
+        .trim();
+    assert_eq!(hex.len(), 6, "the token must be a six-digit hex colour");
+
+    let ratio = contrast_ratio(hex, "ffffff");
+    assert!(
+        ratio >= 4.37,
+        "--line-strong #{hex} on white is {ratio:.2}:1, below the 4.37:1 asked for"
+    );
+}

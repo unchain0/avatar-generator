@@ -113,7 +113,8 @@
                     </div>
                     <div class="field">
                         <label for="ttl_days">{{ t.ttl_label }}</label>
-                        <input type="number" id="ttl_days" name="ttl_days" min="1" max="{{ max_ttl }}" value="{{ default_ttl }}">
+                        <p class="hint" id="ttl-hint">{{ t.ttl_hint }}</p>
+                        <input type="number" id="ttl_days" name="ttl_days" min="1" max="{{ max_ttl }}" value="{{ default_ttl }}" aria-describedby="ttl-hint">
                     </div>
                 </div>
 
@@ -145,7 +146,7 @@
 
         <section class="collection" aria-labelledby="galleryTitle">
             <div class="collection-head">
-                <h2 id="galleryTitle">{{ t.gallery_title }}</h2>
+                <h2 id="galleryTitle" tabindex="-1">{{ t.gallery_title }}</h2>
                 <div class="act">
                     <button type="button" id="downloadAllBtn" class="ghost"{% if avatars.len() == 0 %} disabled{% endif %}>{{ t.download_all_btn }}</button>
                     <button type="button" id="clearAllBtn" class="quiet"{% if avatars.len() == 0 %} disabled{% endif %}>{{ t.clear_all_btn }}</button>
@@ -160,7 +161,7 @@
                     <p class="seed" title="{{ avatar.seed }}">{{ avatar.seed_short }}</p>
                     <div class="card-act">
                         <a class="download" href="/download/{{ avatar.id }}" download aria-label="{{ t.download }} avatar {{ avatar.seed_short }}">{{ t.download }}</a>
-                        <button type="button" class="remove" data-delete="{{ avatar.id }}" aria-label="{{ t.delete }} avatar {{ avatar.seed_short }}">{{ t.delete }}</button>
+                        <button type="button" class="remove" data-delete="{{ avatar.id }}" data-seed="{{ avatar.seed_short }}" aria-label="{{ t.delete }} avatar {{ avatar.seed_short }}">{{ t.delete }}</button>
                     </div>
                 </article>
                 {% else %}

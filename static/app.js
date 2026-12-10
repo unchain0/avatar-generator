@@ -9,6 +9,10 @@
     const currentPreview = document.getElementById("currentPreview");
     const stageArt = document.getElementById("stageArt");
     const previewSize = document.getElementById("previewSize");
+    const FORM_STATE = "avatar-form-state";
+    const PENDING_STATUS = "avatar-pending-status";
+    const SETS = ["set1", "set2", "set3", "set4", "set5"];
+    const BACKGROUNDS = ["bg1", "bg2", "none"];
 
     function setStatus(text, isError) {
         status.textContent = text;
@@ -36,6 +40,67 @@
                 field.setCustomValidity("");
             });
         });
+    }
+
+    function saveFormState() {
+        const state = {
+            set: valueOf("set"),
+            background: valueOf("background"),
+            seed: document.getElementById("seed").value,
+            count: valueOf("count"),
+            size: valueOf("size"),
+            ttl: valueOf("ttl_days"),
+        };
+        try {
+            sessionStorage.setItem(FORM_STATE, JSON.stringify(state));
+        } catch (ignore) {}
+    }
+
+    // The page reloads after a batch, so the controls come back from the last
+    // submission instead of the template defaults.
+    function restoreFormState() {
+        let state = null;
+        try {
+            state = JSON.parse(sessionStorage.getItem(FORM_STATE) || "null");
+        } catch (ignore) {
+            state = null;
+        }
+        if (!state) return;
+
+        if (SETS.indexOf(state.set) >= 0) document.getElementById("set").value = state.set;
+        if (BACKGROUNDS.indexOf(state.background) >= 0) {
+            document.getElementById("background").value = state.background;
+        }
+        if (typeof state.seed === "string") document.getElementById("seed").value = state.seed;
+        if (state.count) document.getElementById("count").value = state.count;
+        if (state.ttl) document.getElementById("ttl_days").value = state.ttl;
+
+        const size = document.getElementById("size");
+        const known = Array.prototype.some.call(size.options, function (option) {
+            return option.value === state.size;
+        });
+        if (known) size.value = state.size;
+    }
+
+    function reloadWithMessage(message) {
+        saveFormState();
+        try {
+            sessionStorage.setItem(PENDING_STATUS, message);
+        } catch (ignore) {}
+        window.location.reload();
+    }
+
+    // A live region created empty and filled after load is announced; text
+    // shipped with the HTML is not.
+    function announcePendingStatus() {
+        let message = null;
+        try {
+            message = sessionStorage.getItem(PENDING_STATUS);
+            sessionStorage.removeItem(PENDING_STATUS);
+        } catch (ignore) {
+            return;
+        }
+        if (message) setStatus(message, false);
     }
 
     function previewPath(set, background, size) {
@@ -118,8 +183,7 @@
                 } catch (ignore) {}
                 throw new Error(detail);
             }
-            setStatus(body.dataset.msgGenerated, false);
-            window.location.reload();
+            reloadWithMessage(body.dataset.msgGenerated);
         } catch (error) {
             setStatus(error.message || body.dataset.msgError, true);
             generateBtn.disabled = false;
@@ -127,15 +191,28 @@
         }
     }
 
-    async function removeAvatar(id) {
-        if (!window.confirm(body.dataset.confirmDelete)) return;
+    function confirmDelete(button) {
+        const seed = button.dataset.seed || "";
+        return window.confirm((body.dataset.confirmDelete || "").replace("{seed}", seed));
+    }
+
+    async function removeAvatar(button) {
+        const id = button.dataset.delete;
+        if (!confirmDelete(button)) return;
         try {
             const response = await fetch("/avatar/" + encodeURIComponent(id), { method: "DELETE" });
             if (!response.ok) throw new Error(body.dataset.msgError);
             const card = gallery.querySelector('.card[data-id="' + CSS.escape(id) + '"]');
             if (card) card.remove();
+            const remaining = gallery.querySelector(".card");
+            if (!remaining) {
+                reloadWithMessage(body.dataset.msgDeleted);
+                return;
+            }
             setStatus(body.dataset.msgDeleted, false);
-            if (!gallery.querySelector(".card")) window.location.reload();
+            const next = card && card.nextElementSibling;
+            const goal = (next || remaining).querySelector(".remove");
+            if (goal) goal.focus();
         } catch (error) {
             setStatus(error.message, true);
         }
@@ -146,8 +223,7 @@
         try {
             const response = await fetch("/clear-all", { method: "POST" });
             if (!response.ok) throw new Error(body.dataset.msgError);
-            setStatus(body.dataset.msgCleared, false);
-            window.location.reload();
+            reloadWithMessage(body.dataset.msgCleared);
         } catch (error) {
             setStatus(error.message, true);
         }
@@ -162,12 +238,16 @@
         stageArt.classList.add("unavailable");
     });
 
-    document.getElementById("size").addEventListener("change", updatePreviews);
+    document.getElementById("size").addEventListener("change", function () {
+        updatePreviews();
+        saveFormState();
+    });
     document.getElementById("setPreview").addEventListener("click", function (event) {
         const tile = event.target.closest("[data-set]");
         if (tile) {
             document.getElementById("set").value = tile.dataset.set;
             updatePreviews();
+            saveFormState();
         }
     });
     document.getElementById("bgPreview").addEventListener("click", function (event) {
@@ -175,11 +255,17 @@
         if (tile) {
             document.getElementById("background").value = tile.dataset.background;
             updatePreviews();
+            saveFormState();
         }
     });
+    form.addEventListener("input", saveFormState);
+    form.addEventListener("change", saveFormState);
+
+    restoreFormState();
     trackPreviewErrors();
     bindTranslatedValidity();
     updatePreviews();
+    announcePendingStatus();
 
     form.addEventListener("submit", generate);
     downloadAllBtn.addEventListener("click", function () {
@@ -188,7 +274,7 @@
     clearAllBtn.addEventListener("click", clearAll);
     gallery.addEventListener("click", function (event) {
         const button = event.target.closest("[data-delete]");
-        if (button) removeAvatar(button.dataset.delete);
+        if (button) removeAvatar(button);
     });
     document.querySelectorAll("[data-lang]").forEach(function (button) {
         button.addEventListener("click", function () {

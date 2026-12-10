@@ -58,6 +58,11 @@ jobs:
         run: |
           set -euo pipefail
           cargo llvm-cov --all-targets --lcov --output-path lcov.info
+          # Nomeia as linhas sem cobertura antes do gate falhar; sem isso o log
+          # mostra só a porcentagem e ninguém sabe o que testar.
+          cargo llvm-cov report --text --show-missing-lines \
+            --ignore-filename-regex 'src/main\.rs|/registry/' \
+            | grep -E '^[[:space:]]*[0-9]+\|[[:space:]]+0\|' || true
           # Exclusões declaradas em docs/coverage-policy.md.
           cargo llvm-cov report --ignore-filename-regex 'src/main\.rs|/registry/'
           cargo llvm-cov report --json \

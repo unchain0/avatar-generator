@@ -86,6 +86,9 @@ struct Texts {
     msg_error: &'static str,
     msg_invalid: &'static str,
     msg_ttl_invalid: &'static str,
+    msg_archive_empty: &'static str,
+    msg_rate_limited: &'static str,
+    msg_archive_ready: &'static str,
 }
 
 fn texts(lang: Lang) -> Texts {
@@ -131,6 +134,9 @@ fn texts(lang: Lang) -> Texts {
             msg_error: "Something went wrong. Please try again.",
             msg_invalid: "Enter a count between 1 and 50.",
             msg_ttl_invalid: "Enter days between 1 and 7.",
+            msg_archive_empty: "There are no avatars to download.",
+            msg_rate_limited: "Too many requests. Try again in a minute.",
+            msg_archive_ready: "ZIP downloaded.",
         },
         Lang::PtBr => Texts {
             app_title: "Gerador de Avatares RoboHash",
@@ -174,6 +180,9 @@ fn texts(lang: Lang) -> Texts {
             msg_error: "Algo deu errado. Tente novamente.",
             msg_invalid: "Informe uma quantidade entre 1 e 50.",
             msg_ttl_invalid: "Informe dias entre 1 e 7.",
+            msg_archive_empty: "N\u{e3}o h\u{e1} avatares para baixar.",
+            msg_rate_limited: "Muitos pedidos. Tente de novo em um minuto.",
+            msg_archive_ready: "ZIP baixado.",
         },
     }
 }

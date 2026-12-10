@@ -61,12 +61,18 @@
 
     async function generate(event) {
         event.preventDefault();
+        const countField = document.getElementById("count");
         const count = parseInt(valueOf("count"), 10);
         const ttl = parseInt(valueOf("ttl_days"), 10);
         if (!Number.isFinite(count) || count < 1 || count > 50) {
+            countField.setAttribute("aria-invalid", "true");
+            countField.setAttribute("aria-describedby", "count-hint status");
             setStatus(body.dataset.msgInvalid, true);
+            countField.focus();
             return;
         }
+        countField.removeAttribute("aria-invalid");
+        countField.setAttribute("aria-describedby", "count-hint");
         const payload = {
             count: count,
             seed: valueOf("seed").trim() || null,

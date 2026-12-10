@@ -1,6 +1,7 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use thiserror::Error;
 
 pub const MIN_COUNT: u32 = 1;
 pub const MAX_COUNT: u32 = 50;
@@ -36,14 +37,14 @@ impl RoboSet {
         }
     }
 
-    pub fn parse(value: &str) -> Result<Self, String> {
+    pub fn parse(value: &str) -> Result<Self, ParseError> {
         match value {
             "set1" | "1" => Ok(RoboSet::Set1),
             "set2" | "2" => Ok(RoboSet::Set2),
             "set3" | "3" => Ok(RoboSet::Set3),
             "set4" | "4" => Ok(RoboSet::Set4),
             "set5" | "5" => Ok(RoboSet::Set5),
-            other => Err(format!("invalid set '{other}', expected set1..set5")),
+            other => Err(ParseError::Set(other.to_string())),
         }
     }
 }
@@ -75,14 +76,12 @@ impl Background {
         }
     }
 
-    pub fn parse(value: &str) -> Result<Self, String> {
+    pub fn parse(value: &str) -> Result<Self, ParseError> {
         match value {
             "bg1" => Ok(Background::Bg1),
             "bg2" => Ok(Background::Bg2),
             "none" | "" => Ok(Background::None),
-            other => Err(format!(
-                "invalid background '{other}', expected bg1, bg2 or none"
-            )),
+            other => Err(ParseError::Background(other.to_string())),
         }
     }
 }
@@ -114,34 +113,55 @@ pub struct ValidatedRequest {
     pub ttl_days: i64,
 }
 
+/// Why a query or request value was rejected. Messages are part of the HTTP
+/// contract: the JSON body is `{"error": "<Display>"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ParseError {
+    #[error("invalid set '{0}', expected set1..set5")]
+    Set(String),
+    #[error("invalid background '{0}', expected bg1, bg2 or none")]
+    Background(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ValidationError {
+    #[error("count must be between {MIN_COUNT} and {MAX_COUNT}")]
+    Count,
+    #[error("invalid size {size}, allowed: {VALID_SIZES:?}")]
+    Size { size: u32 },
+    #[error("seed must be at most {MAX_SEED_LEN} characters")]
+    SeedTooLong,
+    #[error("ttl_days must be between 1 and {MAX_TTL_DAYS}")]
+    TtlDays,
+    #[error(transparent)]
+    Parse(#[from] ParseError),
+}
+
 pub fn validate_generate_request(
     req: &GenerateRequest,
     default_ttl_days: i64,
-) -> Result<ValidatedRequest, String> {
+) -> Result<ValidatedRequest, ValidationError> {
     if !(MIN_COUNT..=MAX_COUNT).contains(&req.count) {
-        return Err(format!("count must be between {MIN_COUNT} and {MAX_COUNT}"));
+        return Err(ValidationError::Count);
     }
 
     let set = RoboSet::parse(&req.set)?;
     let background = Background::parse(&req.background)?;
 
     if !VALID_SIZES.contains(&req.size) {
-        return Err(format!(
-            "invalid size {}, allowed: {VALID_SIZES:?}",
-            req.size
-        ));
+        return Err(ValidationError::Size { size: req.size });
     }
 
     let seed = req.seed.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if let Some(seed) = seed {
         if seed.chars().count() > MAX_SEED_LEN {
-            return Err(format!("seed must be at most {MAX_SEED_LEN} characters"));
+            return Err(ValidationError::SeedTooLong);
         }
     }
 
     let ttl_days = req.ttl_days.map(i64::from).unwrap_or(default_ttl_days);
     if !(1..=MAX_TTL_DAYS).contains(&ttl_days) {
-        return Err(format!("ttl_days must be between 1 and {MAX_TTL_DAYS}"));
+        return Err(ValidationError::TtlDays);
     }
 
     Ok(ValidatedRequest {
@@ -354,5 +374,65 @@ mod tests {
             session_id: "s".into(),
         };
         assert_eq!(record.view().seed_short, "0123456789abcdef");
+    }
+
+    #[test]
+    fn parse_errors_keep_the_http_messages() {
+        assert_eq!(
+            RoboSet::parse("nope").unwrap_err().to_string(),
+            "invalid set 'nope', expected set1..set5"
+        );
+        assert_eq!(
+            Background::parse("nope").unwrap_err().to_string(),
+            "invalid background 'nope', expected bg1, bg2 or none"
+        );
+    }
+
+    #[test]
+    fn validation_errors_keep_the_http_messages() {
+        let mut req = base_request();
+        req.count = 0;
+        assert_eq!(
+            validate_generate_request(&req, DEFAULT_TTL_DAYS)
+                .unwrap_err()
+                .to_string(),
+            "count must be between 1 and 50"
+        );
+
+        let mut req = base_request();
+        req.set = "set9".into();
+        assert_eq!(
+            validate_generate_request(&req, DEFAULT_TTL_DAYS)
+                .unwrap_err()
+                .to_string(),
+            "invalid set 'set9', expected set1..set5"
+        );
+
+        let mut req = base_request();
+        req.size = 7;
+        assert_eq!(
+            validate_generate_request(&req, DEFAULT_TTL_DAYS)
+                .unwrap_err()
+                .to_string(),
+            format!("invalid size 7, allowed: {VALID_SIZES:?}")
+        );
+
+        let mut req = base_request();
+        req.seed = Some("ç".repeat(MAX_SEED_LEN + 1));
+        assert_eq!(
+            validate_generate_request(&req, DEFAULT_TTL_DAYS)
+                .unwrap_err()
+                .to_string(),
+            format!("seed must be at most {MAX_SEED_LEN} characters")
+        );
+
+        let mut req = base_request();
+        req.ttl_days = Some(0);
+        assert_eq!(
+            validate_generate_request(&req, DEFAULT_TTL_DAYS)
+                .unwrap_err()
+                .to_string(),
+            format!("ttl_days must be between 1 and {MAX_TTL_DAYS}")
+        );
     }
 }

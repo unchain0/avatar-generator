@@ -38,6 +38,9 @@ CDN. The UI ships in Portuguese (pt-BR, default) and English (en).
 - HTTP responses include CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`,
   and `frame-ancestors 'none'` (plus `X-Frame-Options: DENY`). Covered by unit
   and integration tests under `src/security.rs` and `tests/integration.rs`.
+- `scripts/check.sh` runs the local ladder (format, `clippy -D warnings`, tests)
+  before a push; `AGENTS.md` has the repo rules for agents: layout, typed
+  errors, the stack policy and the files not to touch.
 
 ## Requirements
 

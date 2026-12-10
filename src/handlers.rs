@@ -164,6 +164,7 @@ fn texts(lang: Lang) -> Texts {
 struct IndexTemplate {
     avatars: Vec<AvatarView>,
     lang: String,
+    max_ttl: i64,
     default_ttl: i64,
     t: Texts,
 }
@@ -244,6 +245,7 @@ pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Respons
         avatars,
         lang: lang_code.to_string(),
         default_ttl: state.config.default_ttl_days,
+        max_ttl: crate::models::MAX_TTL_DAYS,
         t: texts(current_lang),
     };
 
@@ -266,18 +268,6 @@ pub async fn generate(
 ) -> Response {
     let session = session_id(&headers);
 
-    if !state.rate.check(&client_key(
-        &headers,
-        peer,
-        state.config.trust_forwarded_headers,
-    )) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(serde_json::json!({ "error": "rate limit exceeded" })),
-        )
-            .into_response();
-    }
-
     let validated = match validate_generate_request(&payload, state.config.default_ttl_days) {
         Ok(v) => v,
         Err(err) => {
@@ -288,6 +278,31 @@ pub async fn generate(
                 .into_response();
         }
     };
+
+    // The budget buys avatars, not requests: asking for fifty costs fifty.
+    if !state.rate.check_n(
+        &client_key(&headers, peer, state.config.trust_forwarded_headers),
+        validated.count,
+    ) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({ "error": "rate limit exceeded" })),
+        )
+            .into_response();
+    }
+
+    if let Err(e) = state.store.can_admit(validated.count as usize) {
+        warn!(
+            session = %session,
+            requested = validated.count,
+            "storage quota refused the batch"
+        );
+        return (
+            StatusCode::INSUFFICIENT_STORAGE,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response();
+    }
 
     if let Err(e) = state
         .store
@@ -357,6 +372,7 @@ pub async fn generate(
                     created_at: Utc::now(),
                     expires_at,
                     session_id: session.clone(),
+                    bytes: 0,
                 };
                 let view = record.view();
                 match state.store.save(record, &bytes) {
@@ -364,6 +380,17 @@ pub async fn generate(
                         guard.remaining = guard.remaining.saturating_sub(1);
                         state.store.release_reservation(&session, 1);
                         results.push((index as usize, view));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {
+                        warn!(
+                            session = %session,
+                            "storage quota refused the avatar"
+                        );
+                        return (
+                            StatusCode::INSUFFICIENT_STORAGE,
+                            Json(serde_json::json!({ "error": e.to_string() })),
+                        )
+                            .into_response();
                     }
                     Err(e) => error!("failed to persist avatar: {e}"),
                 }
@@ -674,8 +701,35 @@ fn build_archive(entries: &[(String, PathBuf)]) -> std::io::Result<Vec<u8>> {
         .map_err(std::io::Error::other)
 }
 
-pub async fn download_all(State(state): State<AppState>, headers: HeaderMap) -> Response {
+pub async fn download_all(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
     let session = session_id(&headers);
+
+    if !state.archive_rate.check(&client_key(
+        &headers,
+        peer,
+        state.config.trust_forwarded_headers,
+    )) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({ "error": "archive rate limit exceeded" })),
+        )
+            .into_response();
+    }
+
+    // One archive at a time: building one reads every PNG and holds the whole
+    // ZIP in memory, so a second caller waits at the door instead of doubling
+    // the peak.
+    let Ok(_archive_slot) = state.archive_semaphore.clone().try_acquire_owned() else {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({ "error": "another archive is being built" })),
+        )
+            .into_response();
+    };
     let records = state.store.list_session(&session);
     if records.is_empty() {
         return (StatusCode::NOT_FOUND, "no avatars in this session").into_response();
@@ -926,6 +980,10 @@ mod extra_tests {
             max_upstream_concurrency: 2,
             rate_limit_per_minute: 30,
             preview_limit_per_minute: 240,
+            max_total_avatars: crate::models::MAX_TOTAL_AVATARS,
+            max_total_bytes: crate::models::MAX_TOTAL_BYTES,
+            archive_limit_per_minute: 10,
+            archive_concurrency: 1,
             trust_forwarded_headers: false,
         };
         crate::build_state(config, store)
@@ -1034,6 +1092,10 @@ mod warm_failure_tests {
                 max_upstream_concurrency: 2,
                 rate_limit_per_minute: 30,
                 preview_limit_per_minute: 240,
+                max_total_avatars: crate::models::MAX_TOTAL_AVATARS,
+                max_total_bytes: crate::models::MAX_TOTAL_BYTES,
+                archive_limit_per_minute: 10,
+                archive_concurrency: 1,
                 trust_forwarded_headers: false,
             },
             store,

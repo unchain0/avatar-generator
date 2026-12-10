@@ -7,9 +7,11 @@ pub const MIN_COUNT: u32 = 1;
 pub const MAX_COUNT: u32 = 50;
 pub const VALID_SIZES: [u32; 9] = [50, 100, 200, 300, 400, 500, 640, 800, 1024];
 pub const DEFAULT_TTL_DAYS: i64 = 1;
-pub const MAX_TTL_DAYS: i64 = 30;
+pub const MAX_TTL_DAYS: i64 = 7;
 pub const MAX_SEED_LEN: usize = 128;
 pub const MAX_SESSION_AVATARS: usize = 100;
+pub const MAX_TOTAL_AVATARS: usize = 10_000;
+pub const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_ARCHIVE_BYTES: usize = 100 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +199,11 @@ pub struct AvatarRecord {
     pub created_at: DateTime<Utc>,
     #[serde(with = "chrono::serde::ts_seconds")]
     pub expires_at: DateTime<Utc>,
+    /// PNG size on disk, so the store can enforce the global byte ceiling
+    /// without stat-ing every file on each write. Absent in indexes written
+    /// before the field existed; a zero is corrected on the next save.
+    #[serde(default)]
+    pub bytes: u64,
     pub session_id: String,
 }
 
@@ -300,8 +307,23 @@ mod tests {
         assert!(validate_generate_request(&req, DEFAULT_TTL_DAYS).is_err());
 
         let mut req = base_request();
-        req.ttl_days = Some(31);
+        req.ttl_days = Some(MAX_TTL_DAYS as u32 + 1);
         assert!(validate_generate_request(&req, DEFAULT_TTL_DAYS).is_err());
+    }
+
+    #[test]
+    fn validate_keeps_the_ttl_ceiling_at_one_week() {
+        let mut req = base_request();
+        req.ttl_days = Some(MAX_TTL_DAYS as u32);
+        let validated = validate_generate_request(&req, DEFAULT_TTL_DAYS).unwrap();
+        assert_eq!(validated.ttl_days, 7);
+
+        let mut req = base_request();
+        req.ttl_days = Some(30);
+        assert_eq!(
+            validate_generate_request(&req, DEFAULT_TTL_DAYS).unwrap_err(),
+            ValidationError::TtlDays
+        );
     }
 
     #[test]
@@ -372,6 +394,7 @@ mod tests {
             created_at: Utc::now(),
             expires_at: Utc::now(),
             session_id: "s".into(),
+            bytes: 0,
         };
         assert_eq!(record.view().seed_short, "0123456789abcdef");
     }

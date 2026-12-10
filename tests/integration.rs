@@ -1,8 +1,12 @@
-use avatar_generator::{app, build_state, config::Config, store::Store};
+use avatar_generator::{
+    app, build_state, config::Config, models::AvatarOptions, models::AvatarRecord,
+    models::Background, models::RoboSet, store::Store, with_http_layers_and_timeout,
+};
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{header, HeaderMap, Request, StatusCode};
 use axum::Router;
+use chrono::{Duration as ChronoDuration, Utc};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -32,6 +36,10 @@ fn config(base_url: String, data_dir: PathBuf, rate_limit: u32) -> Config {
         max_upstream_concurrency: 10,
         rate_limit_per_minute: rate_limit,
         preview_limit_per_minute: 240,
+        max_total_avatars: avatar_generator::models::MAX_TOTAL_AVATARS,
+        max_total_bytes: avatar_generator::models::MAX_TOTAL_BYTES,
+        archive_limit_per_minute: 10,
+        archive_concurrency: 1,
         trust_forwarded_headers: false,
     }
 }
@@ -47,12 +55,28 @@ async fn harness(server: &MockServer, rate_limit: u32) -> (Router, TempDir) {
         .await;
 
     let dir = TempDir::new().unwrap();
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let state = build_state(
-        config(server.uri(), dir.path().to_path_buf(), rate_limit),
-        store,
-    );
-    (app(state), dir)
+    let settings = config(server.uri(), dir.path().to_path_buf(), rate_limit);
+    let store =
+        Arc::new(Store::with_limits(dir.path().to_path_buf(), settings.store_limits()).unwrap());
+    (app(build_state(settings, store)), dir)
+}
+
+async fn harness_with(server: &MockServer, adjust: impl FnOnce(&mut Config)) -> (Router, TempDir) {
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .set_body_bytes(PNG),
+        )
+        .mount(server)
+        .await;
+
+    let dir = TempDir::new().unwrap();
+    let mut settings = config(server.uri(), dir.path().to_path_buf(), 100);
+    adjust(&mut settings);
+    let store =
+        Arc::new(Store::with_limits(dir.path().to_path_buf(), settings.store_limits()).unwrap());
+    (app(build_state(settings, store)), dir)
 }
 
 async fn send(app: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
@@ -1068,4 +1092,162 @@ async fn warm_previews_fills_every_first_page_key() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, PNG);
     server.verify().await;
+}
+
+#[tokio::test]
+async fn generate_rejects_a_ttl_longer_than_a_week() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+    let body = |ttl: u32| json!({"count": 1, "seed": "ttl", "set": "set1", "background": "none", "size": 100, "ttl_days": ttl});
+
+    let (rejected, _, payload) = send(&app, json_request("POST", "/generate", body(8), None)).await;
+    assert_eq!(rejected, StatusCode::BAD_REQUEST);
+    assert!(String::from_utf8_lossy(&payload).contains("between 1 and 7"));
+
+    let (accepted, _, _) = send(&app, json_request("POST", "/generate", body(7), None)).await;
+    assert_eq!(accepted, StatusCode::OK);
+
+    let (_, _, html) = send(&app, get("/", None)).await;
+    assert!(String::from_utf8_lossy(&html).contains(r#"max="7""#));
+}
+
+#[tokio::test]
+async fn rate_limit_spends_the_avatar_budget_not_the_request_count() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 3).await;
+    let body =
+        json!({"count": 2, "seed": "budget", "set": "set1", "background": "none", "size": 100});
+
+    let (first, _, _) = send(&app, json_request("POST", "/generate", body.clone(), None)).await;
+    assert_eq!(first, StatusCode::OK);
+
+    let (second, _, _) = send(&app, json_request("POST", "/generate", body, None)).await;
+    assert_eq!(second, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn storage_count_quota_refuses_a_full_store_with_507() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness_with(&server, |settings| settings.max_total_avatars = 2).await;
+    let body = |count: u32| json!({"count": count, "seed": "quota", "set": "set1", "background": "none", "size": 100});
+
+    let (fits, headers, _) = send(&app, json_request("POST", "/generate", body(2), None)).await;
+    assert_eq!(fits, StatusCode::OK);
+    let cookie = session_cookie(&headers);
+
+    let (full, _, payload) = send(
+        &app,
+        json_request("POST", "/generate", body(1), Some(&cookie)),
+    )
+    .await;
+    assert_eq!(full, StatusCode::INSUFFICIENT_STORAGE);
+    assert!(String::from_utf8_lossy(&payload).contains("count quota"));
+}
+
+#[tokio::test]
+async fn storage_byte_quota_refuses_the_save_with_507() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness_with(&server, |settings| settings.max_total_bytes = 4).await;
+    let body =
+        json!({"count": 1, "seed": "bytes", "set": "set1", "background": "none", "size": 100});
+
+    let (status, _, payload) = send(&app, json_request("POST", "/generate", body, None)).await;
+    assert_eq!(status, StatusCode::INSUFFICIENT_STORAGE);
+    assert!(String::from_utf8_lossy(&payload).contains("byte quota"));
+}
+
+#[tokio::test]
+async fn download_all_has_its_own_rate_limit() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness_with(&server, |settings| settings.archive_limit_per_minute = 1).await;
+    let (cookie, _) = generate_one(&app).await;
+
+    let (first, _, _) = send(&app, get("/download-all", Some(&cookie))).await;
+    assert_eq!(first, StatusCode::OK);
+
+    let (second, _, payload) = send(&app, get("/download-all", Some(&cookie))).await;
+    assert_eq!(second, StatusCode::TOO_MANY_REQUESTS);
+    assert!(String::from_utf8_lossy(&payload).contains("archive rate limit"));
+}
+
+#[tokio::test]
+async fn download_all_refuses_while_another_archive_holds_the_slot() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .set_body_bytes(PNG),
+        )
+        .mount(&server)
+        .await;
+    let dir = TempDir::new().unwrap();
+    let settings = config(server.uri(), dir.path().to_path_buf(), 100);
+    let store =
+        Arc::new(Store::with_limits(dir.path().to_path_buf(), settings.store_limits()).unwrap());
+    let state = build_state(settings, store);
+    let app = app(state.clone());
+    let (cookie, _) = generate_one(&app).await;
+
+    let _held = state
+        .archive_semaphore
+        .clone()
+        .try_acquire_owned()
+        .expect("the archive slot starts free");
+    let (status, _, payload) = send(&app, get("/download-all", Some(&cookie))).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(String::from_utf8_lossy(&payload).contains("another archive"));
+}
+
+#[tokio::test]
+async fn expired_avatars_are_not_served_listed_or_archived() {
+    let server = MockServer::start().await;
+    let dir = TempDir::new().unwrap();
+    let settings = config(server.uri(), dir.path().to_path_buf(), 100);
+    let store =
+        Arc::new(Store::with_limits(dir.path().to_path_buf(), settings.store_limits()).unwrap());
+    let expired = AvatarRecord {
+        id: "018f0000-0000-7000-8000-000000000001".to_string(),
+        seed: "expired".to_string(),
+        options: AvatarOptions {
+            set: RoboSet::Set1,
+            background: Background::None,
+            size: 100,
+        },
+        created_at: Utc::now() - ChronoDuration::days(2),
+        expires_at: Utc::now() - ChronoDuration::days(1),
+        session_id: "expired-session".to_string(),
+        bytes: 0,
+    };
+    let id = expired.id.clone();
+    store.save(expired, PNG).unwrap();
+    let app = app(build_state(settings, store));
+    let cookie = "avatar_session_id=expired-session";
+
+    let (avatar, _, _) = send(&app, get(&format!("/avatar/{id}"), Some(cookie))).await;
+    assert_eq!(avatar, StatusCode::NOT_FOUND);
+    let (download, _, _) = send(&app, get(&format!("/download/{id}"), Some(cookie))).await;
+    assert_eq!(download, StatusCode::NOT_FOUND);
+    let (archive, _, _) = send(&app, get("/download-all", Some(cookie))).await;
+    assert_eq!(archive, StatusCode::NOT_FOUND);
+    let (_, _, html) = send(&app, get("/", Some(cookie))).await;
+    assert!(!String::from_utf8_lossy(&html).contains(&id));
+}
+
+#[tokio::test]
+async fn security_headers_are_present_on_the_timeout_response() {
+    let slow = Router::new().route(
+        "/slow",
+        axum::routing::get(|| async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            "late"
+        }),
+    );
+    let app = with_http_layers_and_timeout(slow, std::time::Duration::from_millis(20));
+    let request = Request::builder().uri("/slow").body(Body::empty()).unwrap();
+
+    let (status, headers, _) = send(&app, request).await;
+    assert_eq!(status, StatusCode::REQUEST_TIMEOUT);
+    assert!(headers.contains_key("content-security-policy"));
+    assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
 }

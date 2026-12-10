@@ -28,7 +28,9 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub rate: Arc<RateLimiter>,
     pub preview_rate: Arc<RateLimiter>,
+    pub archive_rate: Arc<RateLimiter>,
     pub semaphore: Arc<Semaphore>,
+    pub archive_semaphore: Arc<Semaphore>,
     pub preview_cache: Arc<handlers::PreviewCache>,
 }
 
@@ -39,6 +41,8 @@ pub fn build_state(config: Config, store: Arc<Store>) -> AppState {
         semaphore: Arc::new(Semaphore::new(config.max_upstream_concurrency)),
         rate: Arc::new(RateLimiter::per_minute(config.rate_limit_per_minute)),
         preview_rate: Arc::new(RateLimiter::per_minute(config.preview_limit_per_minute)),
+        archive_rate: Arc::new(RateLimiter::per_minute(config.archive_limit_per_minute)),
+        archive_semaphore: Arc::new(Semaphore::new(config.archive_concurrency.max(1))),
         preview_cache: Arc::new(handlers::PreviewCache::new()),
         config: Arc::new(config),
     }
@@ -53,26 +57,45 @@ fn build_client() -> reqwest::Client {
 }
 
 pub fn app(state: AppState) -> Router {
-    Router::new()
-        .route("/healthz", get(handlers::healthz))
-        .route("/", get(handlers::index))
-        .route("/generate", post(handlers::generate))
-        .route("/preview", get(handlers::preview))
-        .route(
-            "/avatar/:id",
-            get(handlers::get_avatar).delete(handlers::delete_avatar),
-        )
-        .route("/download/:id", get(handlers::download))
-        .route("/download-all", get(handlers::download_all))
-        .route("/clear-all", post(handlers::clear_all))
-        .route("/static/*path", get(handlers::static_file))
-        .layer(SecurityHeadersLayer)
+    with_http_layers(
+        Router::new()
+            .route("/healthz", get(handlers::healthz))
+            .route("/", get(handlers::index))
+            .route("/generate", post(handlers::generate))
+            .route("/preview", get(handlers::preview))
+            .route(
+                "/avatar/:id",
+                get(handlers::get_avatar).delete(handlers::delete_avatar),
+            )
+            .route("/download/:id", get(handlers::download))
+            .route("/download-all", get(handlers::download_all))
+            .route("/clear-all", post(handlers::clear_all))
+            .route("/static/*path", get(handlers::static_file)),
+    )
+    .with_state(state)
+}
+
+/// Security headers go on last so they are the outermost layer: a timeout
+/// produced by `TimeoutLayer` never reaches an inner service, so an inner
+/// header layer would leave the 408 bare.
+pub fn with_http_layers<S>(router: Router<S>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    with_http_layers_and_timeout(router, Duration::from_secs(60))
+}
+
+pub fn with_http_layers_and_timeout<S>(router: Router<S>, timeout: Duration) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    router
         .layer(TraceLayer::new_for_http())
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
-            Duration::from_secs(60),
+            timeout,
         ))
-        .with_state(state)
+        .layer(SecurityHeadersLayer)
 }
 
 #[cfg(test)]
@@ -95,6 +118,10 @@ mod tests {
             max_upstream_concurrency: 10,
             rate_limit_per_minute: 100,
             preview_limit_per_minute: 240,
+            max_total_avatars: crate::models::MAX_TOTAL_AVATARS,
+            max_total_bytes: crate::models::MAX_TOTAL_BYTES,
+            archive_limit_per_minute: 10,
+            archive_concurrency: 1,
             trust_forwarded_headers: false,
         }
     }

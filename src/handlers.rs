@@ -224,6 +224,17 @@ fn session_cookie(session: &str) -> HeaderValue {
     .expect("session cookie is ASCII")
 }
 
+/// Reads are scoped to the session that owns the record. A different owner
+/// gets the same 404 as a missing record, so the answer never confirms that
+/// the id exists.
+fn owns(state: &AppState, headers: &HeaderMap, id: &str) -> bool {
+    let session = session_id(headers);
+    state
+        .store
+        .get(id)
+        .is_some_and(|record| record.session_id == session)
+}
+
 fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
     let candidate = base.join(rel);
     let canonical_base = base.canonicalize().ok()?;
@@ -623,8 +634,13 @@ async fn warm_key(
     warn!("preview warm-up skipped set={set:?} {size}px");
 }
 
-pub async fn get_avatar(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
-    match state.store.read_image(&id) {
+pub async fn get_avatar(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let session = session_id(&headers);
+    match state.store.read_owned_image(&id, &session) {
         Ok(Some(bytes)) => ([(CONTENT_TYPE, "image/png")], bytes).into_response(),
         Ok(None) => (StatusCode::NOT_FOUND, "avatar not found").into_response(),
         Err(e) => {
@@ -634,8 +650,13 @@ pub async fn get_avatar(State(state): State<AppState>, AxumPath(id): AxumPath<St
     }
 }
 
-pub async fn download(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
-    match state.store.read_image(&id) {
+pub async fn download(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let session = session_id(&headers);
+    match state.store.read_owned_image(&id, &session) {
         Ok(Some(bytes)) => (
             [
                 (CONTENT_TYPE, "image/png".to_string()),
@@ -660,13 +681,7 @@ pub async fn delete_avatar(
     headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
-    let session = session_id(&headers);
-    let owned = state
-        .store
-        .get(&id)
-        .is_some_and(|record| record.session_id == session);
-
-    if !owned {
+    if !owns(&state, &headers, &id) {
         return (StatusCode::NOT_FOUND, "avatar not found").into_response();
     }
 

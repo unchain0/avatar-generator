@@ -148,6 +148,7 @@
         const countField = document.getElementById("count");
         const count = parseInt(valueOf("count"), 10);
         const ttl = parseInt(valueOf("ttl_days"), 10);
+
         if (!Number.isFinite(count) || count < 1 || count > 50) {
             countField.setAttribute("aria-invalid", "true");
             countField.setAttribute("aria-describedby", "count-hint status");
@@ -229,6 +230,38 @@
         }
     }
 
+    // Keeping the page: a plain navigation to /download-all would replace the
+    // UI with the bare 404 text when the session is empty.
+    async function downloadArchive() {
+        downloadAllBtn.disabled = true;
+        try {
+            const response = await fetch("/download-all");
+            if (!response.ok) {
+                const message =
+                    response.status === 404
+                        ? body.dataset.msgArchiveEmpty
+                        : response.status === 429
+                          ? body.dataset.msgRateLimited
+                          : body.dataset.msgError;
+                throw new Error(message);
+            }
+            const blob = await response.blob();
+            const href = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = href;
+            link.download = "avatars.zip";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(href);
+            setStatus(body.dataset.msgArchiveReady, false);
+        } catch (error) {
+            setStatus(error.message, true);
+        } finally {
+            downloadAllBtn.disabled = false;
+        }
+    }
+
     currentPreview.addEventListener("load", function () {
         stageArt.setAttribute("aria-busy", "false");
         stageArt.classList.remove("unavailable");
@@ -268,9 +301,7 @@
     announcePendingStatus();
 
     form.addEventListener("submit", generate);
-    downloadAllBtn.addEventListener("click", function () {
-        window.location.href = "/download-all";
-    });
+    downloadAllBtn.addEventListener("click", downloadArchive);
     clearAllBtn.addEventListener("click", clearAll);
     gallery.addEventListener("click", function (event) {
         const button = event.target.closest("[data-delete]");

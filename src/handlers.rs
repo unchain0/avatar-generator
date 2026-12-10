@@ -280,10 +280,10 @@ pub async fn generate(
 
     let validated = match validate_generate_request(&payload, state.config.default_ttl_days) {
         Ok(v) => v,
-        Err(message) => {
+        Err(err) => {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": message })),
+                Json(serde_json::json!({ "error": err.to_string() })),
             )
                 .into_response();
         }
@@ -461,11 +461,11 @@ pub async fn preview(
 ) -> Response {
     let set = match RoboSet::parse(&query.set) {
         Ok(set) => set,
-        Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
+        Err(err) => return (StatusCode::BAD_REQUEST, err.to_string()).into_response(),
     };
     let background = match Background::parse(query.background.as_deref().unwrap_or("none")) {
         Ok(background) => background,
-        Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
+        Err(err) => return (StatusCode::BAD_REQUEST, err.to_string()).into_response(),
     };
     // Previews are not stored, so they take any square size the renderer
     // supports; only the bound matters.

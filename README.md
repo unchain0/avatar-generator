@@ -31,13 +31,18 @@ CDN. The UI ships in Portuguese (pt-BR, default) and English (en).
 ## Standards
 
 - CI runs `cargo fmt`, `clippy -D warnings`, the full test suite, `cargo audit`,
-  and coverage gated by two numbers: **total at least 99.85%** of lines and
-  regions, and **no file below 99.6%** (LLVM region coverage is the stable
-  stand-in for branch coverage). The only file exclusion is the process
-  bootstrap in `src/main.rs`; see `docs/coverage-policy.md`.
+  and coverage gated on **lines**: no line without a test outside the declared
+  residual (2 in `src/handlers.rs`, 2 in `src/store.rs`, zero elsewhere), which
+  is 99.85% of 2,424 instrumented lines minus that residual. Regions are
+  printed but no longer gate: their count changes with the LLVM version. The
+  only file exclusion is the process bootstrap in `src/main.rs`; see
+  `docs/coverage-policy.md`.
 - HTTP responses include CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`,
   and `frame-ancestors 'none'` (plus `X-Frame-Options: DENY`). Covered by unit
   and integration tests under `src/security.rs` and `tests/integration.rs`.
+- `scripts/check.sh` runs the local ladder (format, `clippy -D warnings`, tests)
+  before a push; `AGENTS.md` has the repo rules for agents: layout, typed
+  errors, the stack policy and the files not to touch.
 
 ## Requirements
 

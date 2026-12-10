@@ -209,7 +209,7 @@ fn client_key(headers: &HeaderMap, peer: SocketAddr, trust_forwarded: bool) -> S
 
 fn session_cookie(session: &str) -> HeaderValue {
     HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}={session}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_COOKIE_MAX_AGE}"
+        "{SESSION_COOKIE}={session}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={SESSION_COOKIE_MAX_AGE}"
     ))
     .expect("session cookie is ASCII")
 }

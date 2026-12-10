@@ -513,6 +513,7 @@ async fn index_sets_session_cookie() {
     assert!(cookie.starts_with("avatar_session_id="));
     assert!(cookie.contains("HttpOnly"));
     assert!(cookie.contains("SameSite=Lax"));
+    assert!(cookie.contains("Secure"));
 }
 
 #[tokio::test]

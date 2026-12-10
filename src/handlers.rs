@@ -202,28 +202,6 @@ fn lang(headers: &HeaderMap) -> Lang {
     Lang::parse(&cookie_value(headers, LANG_COOKIE).unwrap_or_else(|| DEFAULT_LANG.to_string()))
 }
 
-fn client_key(headers: &HeaderMap, peer: SocketAddr, trust_forwarded: bool) -> String {
-    if trust_forwarded {
-        if let Some(forwarded) = headers
-            .get("x-forwarded-for")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-        {
-            return forwarded;
-        }
-        if let Some(real) = headers
-            .get("x-real-ip")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string)
-        {
-            return real;
-        }
-    }
-    peer.ip().to_string()
-}
-
 fn session_cookie(session: &str) -> HeaderValue {
     HeaderValue::from_str(&format!(
         "{SESSION_COOKIE}={session}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={SESSION_COOKIE_MAX_AGE}"
@@ -308,7 +286,7 @@ pub async fn generate(
 
     // The budget buys avatars, not requests: asking for fifty costs fifty.
     if !state.rate.check_n(
-        &client_key(&headers, peer, state.config.trust_forwarded_headers),
+        &crate::proxy::client_ip(&headers, peer, &state.config.trusted_proxies).to_string(),
         validated.count,
     ) {
         return (
@@ -538,11 +516,10 @@ pub async fn preview(
 
     // A page asks for nine previews at once, so previews get their own, larger
     // per-IP budget instead of starving generation.
-    if !state.preview_rate.check(&client_key(
-        &headers,
-        peer,
-        state.config.trust_forwarded_headers,
-    )) {
+    if !state
+        .preview_rate
+        .check(&crate::proxy::client_ip(&headers, peer, &state.config.trusted_proxies).to_string())
+    {
         return (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded").into_response();
     }
 
@@ -742,11 +719,8 @@ pub async fn download_all(
         return (StatusCode::NOT_FOUND, "no avatars in this session").into_response();
     }
 
-    if !state.archive_rate.check(&client_key(
-        &headers,
-        peer,
-        state.config.trust_forwarded_headers,
-    )) {
+    let client = crate::proxy::client_ip(&headers, peer, &state.config.trusted_proxies);
+    if !state.archive_rate.check(&client.to_string()) {
         return (
             StatusCode::TOO_MANY_REQUESTS,
             Json(serde_json::json!({ "error": "archive rate limit exceeded" })),
@@ -924,41 +898,12 @@ mod tests {
     }
 
     #[test]
-    fn client_key_uses_peer_when_trust_forwarded_false() {
-        let headers = HeaderMap::new();
+    fn spoofed_forwarded_for_never_reaches_the_bucket_key() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", HeaderValue::from_static("203.0.113.201"));
         let peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)), 12345);
-        let key = client_key(&headers, peer, false);
+        let key = crate::proxy::client_ip(&headers, peer, &[]).to_string();
         assert_eq!(key, "1.2.3.4");
-    }
-
-    #[test]
-    fn client_key_uses_x_forwarded_for_when_trust_forwarded_true() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "x-forwarded-for",
-            HeaderValue::from_static("10.0.0.1, 10.0.0.2"),
-        );
-        let peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)), 12345);
-        let key = client_key(&headers, peer, true);
-        assert_eq!(key, "10.0.0.1");
-    }
-
-    #[test]
-    fn client_key_uses_x_real_ip_when_x_forwarded_for_missing() {
-        let mut headers = HeaderMap::new();
-        headers.insert("x-real-ip", HeaderValue::from_static("192.168.1.1"));
-        let peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)), 12345);
-        let key = client_key(&headers, peer, true);
-        assert_eq!(key, "192.168.1.1");
-    }
-
-    #[test]
-    fn client_key_falls_back_to_peer_when_headers_invalid() {
-        let mut headers = HeaderMap::new();
-        headers.insert("x-forwarded-for", HeaderValue::from_static(""));
-        let peer = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(5, 6, 7, 8)), 12345);
-        let key = client_key(&headers, peer, true);
-        assert_eq!(key, "5.6.7.8");
     }
 
     fn preview_key(size: u32) -> (String, u32) {
@@ -1014,7 +959,7 @@ mod extra_tests {
             max_total_bytes: crate::models::MAX_TOTAL_BYTES,
             archive_limit_per_minute: 10,
             archive_concurrency: 1,
-            trust_forwarded_headers: false,
+            trusted_proxies: Vec::new(),
         };
         crate::build_state(config, store)
     }
@@ -1126,7 +1071,7 @@ mod warm_failure_tests {
                 max_total_bytes: crate::models::MAX_TOTAL_BYTES,
                 archive_limit_per_minute: 10,
                 archive_concurrency: 1,
-                trust_forwarded_headers: false,
+                trusted_proxies: Vec::new(),
             },
             store,
         );

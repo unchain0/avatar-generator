@@ -40,7 +40,7 @@ fn config(base_url: String, data_dir: PathBuf, rate_limit: u32) -> Config {
         max_total_bytes: avatar_generator::models::MAX_TOTAL_BYTES,
         archive_limit_per_minute: 10,
         archive_concurrency: 1,
-        trust_forwarded_headers: false,
+        trusted_proxies: Vec::new(),
     }
 }
 
@@ -103,6 +103,21 @@ fn json_request(method: &str, uri: &str, body: Value, cookie: Option<&str>) -> R
         builder = builder.header(header::COOKIE, cookie);
     }
     builder.body(Body::from(body.to_string())).unwrap()
+}
+
+fn json_request_with_forwarded_for(uri: &str, body: Value, forwarded: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .extension(peer())
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-forwarded-for", forwarded)
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn parse_proxies(value: &str) -> Vec<avatar_generator::proxy::Cidr> {
+    avatar_generator::proxy::parse_list(value).expect("test proxy list")
 }
 
 fn get(uri: &str, cookie: Option<&str>) -> Request<Body> {
@@ -556,12 +571,12 @@ async fn index_defaults_to_pt_br_when_lang_cookie_missing() {
 }
 
 #[tokio::test]
-async fn generate_respects_trust_forwarded_header() {
+async fn generate_respects_forwarded_header_from_a_trusted_proxy() {
     let server = MockServer::start().await;
     let dir = TempDir::new().unwrap();
     let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
     let mut cfg = config(server.uri(), dir.path().to_path_buf(), 100);
-    cfg.trust_forwarded_headers = true;
+    cfg.trusted_proxies = parse_proxies("127.0.0.1/32");
     let state = build_state(cfg, store);
     let router = app(state);
 
@@ -1477,4 +1492,66 @@ async fn index_carries_translated_native_validation_messages() {
     let html = String::from_utf8(body).unwrap();
     assert!(html.contains(r#"data-msg-invalid="Enter a count between 1 and 50.""#));
     assert!(html.contains(r#"data-msg-ttl-invalid="Enter days between 1 and 7.""#));
+}
+
+// The rate-limit key must not be chosen by the client: a peer that is not a
+// configured proxy cannot buy a fresh bucket by rewriting X-Forwarded-For.
+#[tokio::test]
+async fn forged_forwarded_for_does_not_open_a_new_bucket() {
+    let server = MockServer::start().await;
+    // The trusted list names a proxy range the test peer is not in, which is
+    // exactly the internet case: headers present, sender unproven.
+    let (router, _dir) = harness_with(&server, |cfg| {
+        cfg.trusted_proxies = parse_proxies("203.0.113.0/24");
+        cfg.rate_limit_per_minute = 1;
+    })
+    .await;
+
+    let body =
+        json!({"count": 1, "seed": "spoof", "set": "set1", "background": "none", "size": 100});
+    let (first, _, _) = send(
+        &router,
+        json_request("POST", "/generate", body.clone(), None),
+    )
+    .await;
+    assert_eq!(first, StatusCode::OK);
+
+    let (second, _, _) = send(
+        &router,
+        json_request_with_forwarded_for("/generate", body, "203.0.113.201"),
+    )
+    .await;
+    assert_eq!(
+        second,
+        StatusCode::TOO_MANY_REQUESTS,
+        "a forged X-Forwarded-For must not buy a new rate-limit bucket"
+    );
+}
+
+/// The other half of the rule: from a configured proxy, the header is the
+/// client identity, so two forwarded addresses get two budgets.
+#[tokio::test]
+async fn trusted_proxy_forwarded_for_separates_buckets() {
+    let server = MockServer::start().await;
+    let (router, _dir) = harness_with(&server, |cfg| {
+        cfg.trusted_proxies = parse_proxies("127.0.0.1/32");
+        cfg.rate_limit_per_minute = 1;
+    })
+    .await;
+
+    let body =
+        json!({"count": 1, "seed": "budget", "set": "set1", "background": "none", "size": 100});
+    let (first, _, _) = send(
+        &router,
+        json_request_with_forwarded_for("/generate", body.clone(), "198.51.100.7"),
+    )
+    .await;
+    assert_eq!(first, StatusCode::OK);
+
+    let (second, _, _) = send(
+        &router,
+        json_request_with_forwarded_for("/generate", body, "198.51.100.8"),
+    )
+    .await;
+    assert_eq!(second, StatusCode::OK);
 }

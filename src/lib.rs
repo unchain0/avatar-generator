@@ -1,6 +1,7 @@
 pub mod config;
 pub mod handlers;
 pub mod models;
+pub mod proxy;
 pub mod rate;
 pub mod security;
 pub mod store;
@@ -122,7 +123,7 @@ mod tests {
             max_total_bytes: crate::models::MAX_TOTAL_BYTES,
             archive_limit_per_minute: 10,
             archive_concurrency: 1,
-            trust_forwarded_headers: false,
+            trusted_proxies: Vec::new(),
         }
     }
 

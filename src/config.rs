@@ -15,7 +15,7 @@ pub struct Config {
     pub max_total_bytes: u64,
     pub archive_limit_per_minute: u32,
     pub archive_concurrency: usize,
-    pub trust_forwarded_headers: bool,
+    pub trusted_proxies: Vec<crate::proxy::Cidr>,
 }
 
 impl Config {
@@ -40,7 +40,7 @@ impl Config {
             max_total_bytes: env_parse("MAX_TOTAL_BYTES", crate::models::MAX_TOTAL_BYTES),
             archive_limit_per_minute: env_parse("ARCHIVE_LIMIT_PER_MINUTE", 10),
             archive_concurrency: 1,
-            trust_forwarded_headers: env_parse_bool("TRUST_PROXY", false),
+            trusted_proxies: crate::proxy::from_env(),
         }
     }
 
@@ -70,7 +70,7 @@ impl Default for Config {
             max_total_bytes: crate::models::MAX_TOTAL_BYTES,
             archive_limit_per_minute: 10,
             archive_concurrency: 1,
-            trust_forwarded_headers: false,
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -79,16 +79,12 @@ fn env_path(key: &str, default: &str) -> PathBuf {
     PathBuf::from(std::env::var(key).unwrap_or_else(|_| default.to_string()))
 }
 
-fn env_parse_bool(key: &str, default: bool) -> bool {
-    std::env::var(key)
-        .ok()
-        .map(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "on"
-            )
-        })
-        .unwrap_or(default)
+/// Boot failure that names the fix, not the symptom.
+pub fn env_error(name: &str, error: impl std::fmt::Display) -> ! {
+    panic!(
+        "{name}: {error}; set it to a comma-separated list of IPs or CIDRs, \
+         or unset it so no forwarded header is trusted"
+    )
 }
 
 fn env_parse<T>(key: &str, default: T) -> T
@@ -129,7 +125,7 @@ mod tests {
         assert_eq!(config.max_total_bytes, crate::models::MAX_TOTAL_BYTES);
         assert_eq!(config.archive_limit_per_minute, 10);
         assert_eq!(config.archive_concurrency, 1);
-        assert!(!config.trust_forwarded_headers);
+        assert!(config.trusted_proxies.is_empty());
     }
 
     // Test the parsing logic directly without relying on global env vars
@@ -162,35 +158,15 @@ mod tests {
     }
 
     #[test]
-    fn env_parse_bool_returns_default_when_unset() {
-        let key = "TEST_ENV_PARSE_BOOL_UNSET_12345";
-        env::remove_var(key);
-        let result = env_parse_bool(key, true);
-        assert!(result);
+    #[should_panic(expected = "TRUSTED_PROXY_CIDRS: invalid trusted proxy `nope`")]
+    fn env_error_names_the_variable_and_the_fix() {
+        env_error(
+            "TRUSTED_PROXY_CIDRS",
+            crate::proxy::CidrError::Invalid {
+                value: "nope".to_string(),
+            },
+        );
     }
-
-    #[test]
-    fn env_parse_bool_parses_true_values() {
-        for val in ["1", "true", "yes", "on", "TRUE", "Yes", "ON"] {
-            let key = "TEST_ENV_PARSE_BOOL_TRUE_12345";
-            env::set_var(key, val);
-            let result = env_parse_bool(key, false);
-            assert!(result, "value: {val}");
-            env::remove_var(key);
-        }
-    }
-
-    #[test]
-    fn env_parse_bool_parses_false_values() {
-        for val in ["0", "false", "no", "off", "FALSE", "No", ""] {
-            let key = "TEST_ENV_PARSE_BOOL_FALSE_12345";
-            env::set_var(key, val);
-            let result = env_parse_bool(key, true);
-            assert!(!result, "value: {val}");
-            env::remove_var(key);
-        }
-    }
-
     #[test]
     fn env_path_returns_default_when_unset() {
         let key = "TEST_ENV_PATH_UNSET_12345";
@@ -210,7 +186,7 @@ mod tests {
             "DATA_DIR",
             "STATIC_DIR",
             "ROBOHASH_BASE_URL",
-            "TRUST_PROXY",
+            "TRUSTED_PROXY_CIDRS",
             "MAX_TOTAL_AVATARS",
             "MAX_TOTAL_BYTES",
             "ARCHIVE_LIMIT_PER_MINUTE",
@@ -224,7 +200,7 @@ mod tests {
         env::set_var("DATA_DIR", "/tmp/avatar-data");
         env::set_var("STATIC_DIR", "/tmp/avatar-static");
         env::set_var("ROBOHASH_BASE_URL", "http://127.0.0.1:9");
-        env::set_var("TRUST_PROXY", "yes");
+        env::set_var("TRUSTED_PROXY_CIDRS", "203.0.113.0/24, 127.0.0.1/32");
         env::set_var("MAX_TOTAL_AVATARS", "12");
         env::set_var("MAX_TOTAL_BYTES", "4096");
         env::set_var("ARCHIVE_LIMIT_PER_MINUTE", "3");
@@ -243,7 +219,8 @@ mod tests {
         assert_eq!(config.data_dir, PathBuf::from("/tmp/avatar-data"));
         assert_eq!(config.static_dir, PathBuf::from("/tmp/avatar-static"));
         assert_eq!(config.robohash_base, "http://127.0.0.1:9");
-        assert!(config.trust_forwarded_headers);
+        assert_eq!(config.trusted_proxies.len(), 2);
+        assert!(config.trusted_proxies[0].contains("203.0.113.9".parse().unwrap()));
         assert_eq!(config.max_total_avatars, 12);
         assert_eq!(config.max_total_bytes, 4096);
         assert_eq!(config.archive_limit_per_minute, 3);
@@ -260,7 +237,7 @@ mod tests {
             "DATA_DIR",
             "STATIC_DIR",
             "ROBOHASH_BASE_URL",
-            "TRUST_PROXY",
+            "TRUSTED_PROXY_CIDRS",
             "MAX_TOTAL_AVATARS",
             "MAX_TOTAL_BYTES",
             "ARCHIVE_LIMIT_PER_MINUTE",
@@ -284,7 +261,7 @@ mod tests {
         assert_eq!(config.data_dir, PathBuf::from("./data"));
         assert_eq!(config.robohash_base, "https://robohash.org");
         assert_eq!(config.default_ttl_days, crate::models::DEFAULT_TTL_DAYS);
-        assert!(!config.trust_forwarded_headers);
+        assert!(config.trusted_proxies.is_empty());
         assert_eq!(config.max_total_avatars, crate::models::MAX_TOTAL_AVATARS);
         assert_eq!(config.max_total_bytes, crate::models::MAX_TOTAL_BYTES);
         assert_eq!(config.archive_limit_per_minute, 10);

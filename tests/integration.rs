@@ -1590,3 +1590,28 @@ async fn delete_confirmation_and_button_carry_the_avatar_seed() {
     assert!(html.contains(r#"data-confirm-delete="Excluir o avatar {seed}?""#));
     assert!(html.contains(&format!(r#"data-seed="{short}""#)));
 }
+
+#[tokio::test]
+async fn leptos_slice_renders_the_expected_html_without_touching_existing_routes() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+
+    let (status, headers, body) = send(&app, get("/__leptos", None)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get(header::CONTENT_TYPE).unwrap(),
+        "text/html; charset=utf-8"
+    );
+    assert_eq!(
+        String::from_utf8(body).unwrap(),
+        r#"<main class="slice"><h1>Leptos slice</h1><p id="slice-status">ok</p></main>"#
+    );
+
+    // The routes the app already served keep answering as before.
+    let (health, _, health_body) = send(&app, get("/healthz", None)).await;
+    assert_eq!(health, StatusCode::OK);
+    assert_eq!(health_body, b"ok");
+    let (index, _, index_body) = send(&app, get("/", None)).await;
+    assert_eq!(index, StatusCode::OK);
+    assert!(String::from_utf8_lossy(&index_body).contains("Gerador de avatares RoboHash"));
+}

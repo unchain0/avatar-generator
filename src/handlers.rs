@@ -234,6 +234,12 @@ pub async fn healthz() -> &'static str {
     "ok"
 }
 
+/// Fatia 0 da migração: a mesma página servida por `leptos::ssr`, em uma rota
+/// nova. Nenhuma rota existente muda.
+pub async fn leptos_slice() -> Response {
+    Html(leptos_slice::render(healthz().await)).into_response()
+}
+
 pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let session = session_id(&headers);
     let current_lang = lang(&headers);

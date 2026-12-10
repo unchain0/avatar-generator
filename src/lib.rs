@@ -61,6 +61,7 @@ pub fn app(state: AppState) -> Router {
     with_http_layers(
         Router::new()
             .route("/healthz", get(handlers::healthz))
+            .route("/__leptos", get(handlers::leptos_slice))
             .route("/", get(handlers::index))
             .route("/generate", post(handlers::generate))
             .route("/preview", get(handlers::preview))

@@ -1,3 +1,7 @@
+[workspace]
+members = ["leptos-slice"]
+resolver = "2"
+
 [package]
 name = "avatar-generator"
 version = "0.1.0"
@@ -23,6 +27,7 @@ hex = "0.4"
 sha2 = "0.10"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 zip = { version = "9", default-features = false }
+leptos-slice = { path = "leptos-slice", default-features = false, features = ["ssr"] }
 
 [dev-dependencies]
 tempfile = "3"
@@ -36,3 +41,9 @@ opt-level = 1
 [profile.release]
 opt-level = 3
 strip = true
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = 'z'
+lto = true
+codegen-units = 1

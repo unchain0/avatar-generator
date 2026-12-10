@@ -47,7 +47,7 @@ cargo build
    - `STATIC_DIR=<repo>/static`
    - `RUST_LOG=info,avatar_generator=debug`
    - `TTL_DAYS=1`
-   - `TRUST_PROXY=false`
+   - no `TRUSTED_PROXY_CIDRS`, so forwarded headers are ignored
    - `ROBOHASH_BASE_URL` only when already set in the launching shell (default
      upstream is `https://robohash.org`)
 4. Waits until `GET http://127.0.0.1:<port>/healthz` returns body `ok` and the

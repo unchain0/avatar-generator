@@ -71,6 +71,7 @@ All configuration is read from the environment.
 | `ROBOHASH_BASE_URL` | `https://robohash.org` | Upstream avatar base URL. |
 | `TTL_DAYS` | `1` | Default avatar lifetime in days (1..30). |
 | `RUST_LOG` | `info` | `tracing` filter, for example `avatar_generator=debug`. |
+| `TRUSTED_PROXY_CIDRS` | _(empty)_ | Comma-separated proxies whose `X-Forwarded-For` is believed, for example the Cloudflare ranges. Empty charges every request to its own peer address, so a forged header buys nothing. A malformed list stops the boot with the variable named. |
 
 ## Docker
 

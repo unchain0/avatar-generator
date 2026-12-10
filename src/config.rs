@@ -33,7 +33,8 @@ impl Config {
             default_ttl_days,
             cleanup_interval_secs: 600,
             max_upstream_concurrency: 10,
-            rate_limit_per_minute: 30,
+            // A full batch (MAX_COUNT = 50) must fit in a fresh budget.
+            rate_limit_per_minute: 60,
             preview_limit_per_minute: 240,
             max_total_avatars: env_parse("MAX_TOTAL_AVATARS", crate::models::MAX_TOTAL_AVATARS),
             max_total_bytes: env_parse("MAX_TOTAL_BYTES", crate::models::MAX_TOTAL_BYTES),
@@ -63,7 +64,7 @@ impl Default for Config {
             default_ttl_days: crate::models::DEFAULT_TTL_DAYS,
             cleanup_interval_secs: 600,
             max_upstream_concurrency: 10,
-            rate_limit_per_minute: 30,
+            rate_limit_per_minute: 60,
             preview_limit_per_minute: 240,
             max_total_avatars: crate::models::MAX_TOTAL_AVATARS,
             max_total_bytes: crate::models::MAX_TOTAL_BYTES,
@@ -118,7 +119,11 @@ mod tests {
         assert_eq!(config.default_ttl_days, crate::models::DEFAULT_TTL_DAYS);
         assert_eq!(config.cleanup_interval_secs, 600);
         assert_eq!(config.max_upstream_concurrency, 10);
-        assert_eq!(config.rate_limit_per_minute, 30);
+        assert_eq!(config.rate_limit_per_minute, 60);
+        assert!(
+            config.rate_limit_per_minute >= crate::models::MAX_COUNT,
+            "a fresh budget must admit one full batch"
+        );
         assert_eq!(config.preview_limit_per_minute, 240);
         assert_eq!(config.max_total_avatars, crate::models::MAX_TOTAL_AVATARS);
         assert_eq!(config.max_total_bytes, crate::models::MAX_TOTAL_BYTES);

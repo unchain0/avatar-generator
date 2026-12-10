@@ -292,11 +292,7 @@ pub async fn generate(
     }
 
     if let Err(e) = state.store.can_admit(validated.count as usize) {
-        warn!(
-            session = %session,
-            requested = validated.count,
-            "storage quota refused the batch"
-        );
+        warn!(session = %session, requested = validated.count, "storage quota refused");
         return (
             StatusCode::INSUFFICIENT_STORAGE,
             Json(serde_json::json!({ "error": e.to_string() })),
@@ -382,10 +378,7 @@ pub async fn generate(
                         results.push((index as usize, view));
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {
-                        warn!(
-                            session = %session,
-                            "storage quota refused the avatar"
-                        );
+                        warn!(session = %session, "storage quota refused the avatar");
                         return (
                             StatusCode::INSUFFICIENT_STORAGE,
                             Json(serde_json::json!({ "error": e.to_string() })),
@@ -707,6 +700,10 @@ pub async fn download_all(
     headers: HeaderMap,
 ) -> Response {
     let session = session_id(&headers);
+    let records = state.store.list_session(&session);
+    if records.is_empty() {
+        return (StatusCode::NOT_FOUND, "no avatars in this session").into_response();
+    }
 
     if !state.archive_rate.check(&client_key(
         &headers,
@@ -730,10 +727,6 @@ pub async fn download_all(
         )
             .into_response();
     };
-    let records = state.store.list_session(&session);
-    if records.is_empty() {
-        return (StatusCode::NOT_FOUND, "no avatars in this session").into_response();
-    }
 
     let ids_and_paths: Vec<(String, PathBuf)> = records
         .iter()

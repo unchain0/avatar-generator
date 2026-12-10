@@ -1251,3 +1251,16 @@ async fn security_headers_are_present_on_the_timeout_response() {
     assert!(headers.contains_key("content-security-policy"));
     assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
 }
+
+#[tokio::test]
+async fn a_full_batch_fits_in_a_fresh_budget() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness_with(&server, |settings| settings.rate_limit_per_minute = 60).await;
+    let body =
+        json!({"count": 50, "seed": "full", "set": "set1", "background": "none", "size": 100});
+
+    let (status, _, payload) = send(&app, json_request("POST", "/generate", body, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let payload: Value = serde_json::from_slice(&payload).unwrap();
+    assert_eq!(payload["count"], 50);
+}

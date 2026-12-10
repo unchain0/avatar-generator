@@ -226,8 +226,13 @@ impl Store {
             .cloned()
     }
 
-    pub fn read_image(&self, id: &str) -> io::Result<Option<Vec<u8>>> {
-        if self.get(id).is_none() {
+    /// Read an avatar the session owns. A different owner gets `None`, the
+    /// same answer as a missing record, so callers cannot tell the id exists.
+    pub fn read_owned_image(&self, id: &str, session_id: &str) -> io::Result<Option<Vec<u8>>> {
+        let Some(record) = self.get(id) else {
+            return Ok(None);
+        };
+        if record.session_id != session_id {
             return Ok(None);
         }
         // `get` above proves the id is valid, so the file name is safe.
@@ -434,7 +439,10 @@ mod tests {
             )
             .unwrap();
 
-        assert_eq!(store.read_image(ID_A).unwrap().unwrap(), b"png-bytes");
+        assert_eq!(
+            store.read_owned_image(ID_A, "s1").unwrap().unwrap(),
+            b"png-bytes"
+        );
         assert!(store.get(ID_A).is_some());
     }
 
@@ -680,7 +688,10 @@ mod tests {
 
         let recovered = Store::new(path).unwrap();
         assert!(recovered.get(ID_A).is_some());
-        assert_eq!(recovered.read_image(ID_A).unwrap().unwrap(), b"png-a");
+        assert_eq!(
+            recovered.read_owned_image(ID_A, "s1").unwrap().unwrap(),
+            b"png-a"
+        );
         assert!(final_png.exists());
         assert!(!temp_png.exists());
     }
@@ -780,13 +791,19 @@ mod extra_tests {
         std::fs::write(dir.path().join(format!(".tmp_{id}.png")), b"png").unwrap();
 
         let store = Store::new(dir.path().to_path_buf()).unwrap();
-        assert_eq!(store.read_image(&id).unwrap(), Some(b"png".to_vec()));
+        assert_eq!(
+            store.read_owned_image(&id, "s").unwrap(),
+            Some(b"png".to_vec())
+        );
         assert!(!dir.path().join(format!(".tmp_{id}.png")).exists());
 
         // A leftover temp next to a live final file is junk.
         std::fs::write(dir.path().join(format!(".tmp_{id}.png")), b"tmp").unwrap();
         let reopened = Store::new(dir.path().to_path_buf()).unwrap();
-        assert_eq!(reopened.read_image(&id).unwrap(), Some(b"png".to_vec()));
+        assert_eq!(
+            reopened.read_owned_image(&id, "s").unwrap(),
+            Some(b"png".to_vec())
+        );
         assert!(!dir.path().join(format!(".tmp_{id}.png")).exists());
     }
 

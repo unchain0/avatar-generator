@@ -165,9 +165,10 @@ async fn generate_stores_and_serves_png() {
         "size": 100,
         "ttl_days": 1,
     });
-    let (status, _headers, bytes) =
+    let (status, headers, bytes) =
         send(&router, json_request("POST", "/generate", body, None)).await;
     assert_eq!(status, StatusCode::OK);
+    let cookie = session_cookie(&headers);
 
     let payload: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(payload["count"], 2);
@@ -175,7 +176,8 @@ async fn generate_stores_and_serves_png() {
     assert_eq!(avatars.len(), 2);
 
     let id = avatars[0]["id"].as_str().unwrap();
-    let (status, headers, image) = send(&router, get(&format!("/avatar/{id}"), None)).await;
+    let (status, headers, image) =
+        send(&router, get(&format!("/avatar/{id}"), Some(&cookie))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "image/png");
     assert_eq!(image, PNG);
@@ -1370,4 +1372,49 @@ fn field_border_token_meets_the_non_text_contrast_floor() {
         ratio >= 4.37,
         "--line-strong #{hex} on white is {ratio:.2}:1, below the 4.37:1 asked for"
     );
+}
+
+#[tokio::test]
+async fn another_session_cannot_read_or_download_a_foreign_avatar() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+    let (cookie_a, id) = generate_one(&app).await;
+    let cookie_b = "avatar_session_id=018f0000-0000-7000-8000-0000000000bb";
+
+    // Session B knows the id but does not own it: the answer is the same 404
+    // the delete path gives, so it never confirms that the id exists.
+    let (read_b, _, body_b) = send(&app, get(&format!("/avatar/{id}"), Some(cookie_b))).await;
+    assert_eq!(read_b, StatusCode::NOT_FOUND);
+    assert_eq!(String::from_utf8_lossy(&body_b), "avatar not found");
+
+    let (download_b, _, body_b) = send(&app, get(&format!("/download/{id}"), Some(cookie_b))).await;
+    assert_eq!(download_b, StatusCode::NOT_FOUND);
+    assert_eq!(String::from_utf8_lossy(&body_b), "avatar not found");
+
+    let (delete_b, _, _) = send(&app, del(&format!("/avatar/{id}"), cookie_b)).await;
+    assert_eq!(delete_b, StatusCode::NOT_FOUND);
+
+    // The owner keeps both reads.
+    let (read_a, _, bytes_a) = send(&app, get(&format!("/avatar/{id}"), Some(&cookie_a))).await;
+    assert_eq!(read_a, StatusCode::OK);
+    assert_eq!(bytes_a, PNG);
+
+    let (download_a, headers_a, bytes_dl) =
+        send(&app, get(&format!("/download/{id}"), Some(&cookie_a))).await;
+    assert_eq!(download_a, StatusCode::OK);
+    assert_eq!(bytes_dl, PNG);
+    assert_eq!(headers_a.get(header::CONTENT_TYPE).unwrap(), "image/png");
+}
+
+#[tokio::test]
+async fn a_lost_png_is_not_found_even_for_its_owner() {
+    let server = MockServer::start().await;
+    let (app, dir) = harness(&server, 100).await;
+    let (cookie, id) = generate_one(&app).await;
+    std::fs::remove_file(dir.path().join(format!("{id}.png"))).unwrap();
+
+    let (avatar, _, _) = send(&app, get(&format!("/avatar/{id}"), Some(&cookie))).await;
+    assert_eq!(avatar, StatusCode::NOT_FOUND);
+    let (download, _, _) = send(&app, get(&format!("/download/{id}"), Some(&cookie))).await;
+    assert_eq!(download, StatusCode::NOT_FOUND);
 }

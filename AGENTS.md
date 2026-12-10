@@ -78,3 +78,23 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 - Generated files: `Cargo.lock` only through `cargo`, `lcov.info` only
   through `cargo llvm-cov`.
 - Commits keep the author `unchain0`; no AI attribution trailers.
+
+## Deploy contract
+
+The image is published per commit and pinned by digest; the unit is a quadlet on
+the host. Two environment facts make or break rate limiting, so a deploy that
+changes them is a behavior change, not a rollout:
+
+- The app's peer is the Caddy process on loopback. Set
+  `TRUSTED_PROXY_CIDRS=127.0.0.1/32` and nothing else. With it empty, every
+  visitor shares one bucket, because the key becomes the loopback address.
+- Cloudflare ranges belong in Caddy (`trusted_proxies` plus
+  `trusted_proxies_strict`), never in the app: the app trusts exactly one hop,
+  and Caddy is that hop. `TRUST_PROXY` no longer exists in the code.
+
+Rollback is the previous image digest, recorded in `/opt/vps-light-stack`.
+
+After a deploy, prove it from outside: `/healthz` 200, the session cookie carries
+`Secure`, the form caps the days at `7`, a second session gets 404 on `/avatar/:id`
+and `/download/:id`, and `Shared/avatar-rate-spoof-probe.sh` (with
+`AVATAR_PROBE=1`) still returns 429 for a request that forges `X-Forwarded-For`.

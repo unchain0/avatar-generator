@@ -33,6 +33,12 @@ impl RateLimiter {
     }
 
     pub fn check(&self, key: &str) -> bool {
+        self.check_n(key, 1)
+    }
+
+    /// Consume `units` from the key's budget. Used where the work, not the
+    /// request, is what the limit protects: fifty avatars cost fifty.
+    pub fn check_n(&self, key: &str, units: u32) -> bool {
         let now = Instant::now();
         let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -67,10 +73,11 @@ impl RateLimiter {
             count: 0,
         });
 
-        if window.count >= self.limit {
+        let wanted = units.max(1);
+        if window.count.saturating_add(wanted) > self.limit {
             return false;
         }
-        window.count += 1;
+        window.count += wanted;
         true
     }
 }

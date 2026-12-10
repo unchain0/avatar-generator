@@ -23,7 +23,10 @@ async fn main() {
         .init();
 
     let config = Config::from_env();
-    let store = Arc::new(Store::new(config.data_dir.clone()).expect("failed to init store"));
+    let store = Arc::new(
+        Store::with_limits(config.data_dir.clone(), config.store_limits())
+            .expect("failed to init store"),
+    );
 
     let cleanup_store = store.clone();
     let interval = Duration::from_secs(config.cleanup_interval_secs);

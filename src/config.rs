@@ -11,6 +11,10 @@ pub struct Config {
     pub max_upstream_concurrency: usize,
     pub rate_limit_per_minute: u32,
     pub preview_limit_per_minute: u32,
+    pub max_total_avatars: usize,
+    pub max_total_bytes: u64,
+    pub archive_limit_per_minute: u32,
+    pub archive_concurrency: usize,
     pub trust_forwarded_headers: bool,
 }
 
@@ -29,9 +33,23 @@ impl Config {
             default_ttl_days,
             cleanup_interval_secs: 600,
             max_upstream_concurrency: 10,
-            rate_limit_per_minute: 30,
+            // A full batch (MAX_COUNT = 50) must fit in a fresh budget.
+            rate_limit_per_minute: 60,
             preview_limit_per_minute: 240,
+            max_total_avatars: env_parse("MAX_TOTAL_AVATARS", crate::models::MAX_TOTAL_AVATARS),
+            max_total_bytes: env_parse("MAX_TOTAL_BYTES", crate::models::MAX_TOTAL_BYTES),
+            archive_limit_per_minute: env_parse("ARCHIVE_LIMIT_PER_MINUTE", 10),
+            archive_concurrency: 1,
             trust_forwarded_headers: env_parse_bool("TRUST_PROXY", false),
+        }
+    }
+
+    /// The store enforces the global ceilings; this is the single mapping from
+    /// the environment to its own vocabulary.
+    pub fn store_limits(&self) -> crate::store::Limits {
+        crate::store::Limits {
+            avatars: self.max_total_avatars,
+            bytes: self.max_total_bytes,
         }
     }
 }
@@ -46,8 +64,12 @@ impl Default for Config {
             default_ttl_days: crate::models::DEFAULT_TTL_DAYS,
             cleanup_interval_secs: 600,
             max_upstream_concurrency: 10,
-            rate_limit_per_minute: 30,
+            rate_limit_per_minute: 60,
             preview_limit_per_minute: 240,
+            max_total_avatars: crate::models::MAX_TOTAL_AVATARS,
+            max_total_bytes: crate::models::MAX_TOTAL_BYTES,
+            archive_limit_per_minute: 10,
+            archive_concurrency: 1,
             trust_forwarded_headers: false,
         }
     }
@@ -97,8 +119,16 @@ mod tests {
         assert_eq!(config.default_ttl_days, crate::models::DEFAULT_TTL_DAYS);
         assert_eq!(config.cleanup_interval_secs, 600);
         assert_eq!(config.max_upstream_concurrency, 10);
-        assert_eq!(config.rate_limit_per_minute, 30);
+        assert_eq!(config.rate_limit_per_minute, 60);
+        assert!(
+            config.rate_limit_per_minute >= crate::models::MAX_COUNT,
+            "a fresh budget must admit one full batch"
+        );
         assert_eq!(config.preview_limit_per_minute, 240);
+        assert_eq!(config.max_total_avatars, crate::models::MAX_TOTAL_AVATARS);
+        assert_eq!(config.max_total_bytes, crate::models::MAX_TOTAL_BYTES);
+        assert_eq!(config.archive_limit_per_minute, 10);
+        assert_eq!(config.archive_concurrency, 1);
         assert!(!config.trust_forwarded_headers);
     }
 
@@ -181,6 +211,9 @@ mod tests {
             "STATIC_DIR",
             "ROBOHASH_BASE_URL",
             "TRUST_PROXY",
+            "MAX_TOTAL_AVATARS",
+            "MAX_TOTAL_BYTES",
+            "ARCHIVE_LIMIT_PER_MINUTE",
         ];
         env::set_var("PORT", "1");
         let previous: Vec<(&str, Option<String>)> =
@@ -192,6 +225,9 @@ mod tests {
         env::set_var("STATIC_DIR", "/tmp/avatar-static");
         env::set_var("ROBOHASH_BASE_URL", "http://127.0.0.1:9");
         env::set_var("TRUST_PROXY", "yes");
+        env::set_var("MAX_TOTAL_AVATARS", "12");
+        env::set_var("MAX_TOTAL_BYTES", "4096");
+        env::set_var("ARCHIVE_LIMIT_PER_MINUTE", "3");
 
         let config = Config::from_env();
 
@@ -208,6 +244,9 @@ mod tests {
         assert_eq!(config.static_dir, PathBuf::from("/tmp/avatar-static"));
         assert_eq!(config.robohash_base, "http://127.0.0.1:9");
         assert!(config.trust_forwarded_headers);
+        assert_eq!(config.max_total_avatars, 12);
+        assert_eq!(config.max_total_bytes, 4096);
+        assert_eq!(config.archive_limit_per_minute, 3);
     }
 
     #[test]
@@ -222,6 +261,9 @@ mod tests {
             "STATIC_DIR",
             "ROBOHASH_BASE_URL",
             "TRUST_PROXY",
+            "MAX_TOTAL_AVATARS",
+            "MAX_TOTAL_BYTES",
+            "ARCHIVE_LIMIT_PER_MINUTE",
         ];
         env::set_var("PORT", "7");
         let previous: Vec<(&str, Option<String>)> =
@@ -243,6 +285,9 @@ mod tests {
         assert_eq!(config.robohash_base, "https://robohash.org");
         assert_eq!(config.default_ttl_days, crate::models::DEFAULT_TTL_DAYS);
         assert!(!config.trust_forwarded_headers);
+        assert_eq!(config.max_total_avatars, crate::models::MAX_TOTAL_AVATARS);
+        assert_eq!(config.max_total_bytes, crate::models::MAX_TOTAL_BYTES);
+        assert_eq!(config.archive_limit_per_minute, 10);
     }
 
     #[test]

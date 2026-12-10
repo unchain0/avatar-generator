@@ -5,9 +5,25 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub avatars: usize,
+    pub bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            avatars: crate::models::MAX_TOTAL_AVATARS,
+            bytes: crate::models::MAX_TOTAL_BYTES,
+        }
+    }
+}
+
 pub struct Store {
     data_dir: PathBuf,
     index_path: PathBuf,
+    limits: Limits,
     records: Mutex<HashMap<String, AvatarRecord>>,
     pending: Mutex<HashMap<String, usize>>,
 }
@@ -16,14 +32,23 @@ fn is_valid_id(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok()
 }
 
+fn storage_full(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::StorageFull, message.to_string())
+}
+
 impl Store {
     pub fn new(data_dir: PathBuf) -> io::Result<Self> {
+        Self::with_limits(data_dir, Limits::default())
+    }
+
+    pub fn with_limits(data_dir: PathBuf, limits: Limits) -> io::Result<Self> {
         std::fs::create_dir_all(&data_dir)?;
         let index_path = data_dir.join("index.json");
         let mut records = load_index(&index_path)?;
         let store = Self {
             data_dir,
             index_path,
+            limits,
             records: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
         };
@@ -120,12 +145,13 @@ impl Store {
         Ok(())
     }
 
-    pub fn save(&self, record: AvatarRecord, bytes: &[u8]) -> io::Result<()> {
+    pub fn save(&self, mut record: AvatarRecord, bytes: &[u8]) -> io::Result<()> {
         let path = self
             .image_path(&record.id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid avatar id"))?;
 
         let temp_path = self.temp_image_path(&record.id);
+        record.bytes = bytes.len() as u64;
 
         let mut guard = self.lock();
         let mut next = guard.clone();
@@ -141,6 +167,16 @@ impl Store {
         }
         let avatar_id = record.id.clone();
         next.insert(avatar_id.clone(), record);
+
+        // The global ceilings are enforced on the same lock the insert takes,
+        // so two concurrent requests cannot both squeeze past them.
+        if next.len() > self.limits.avatars {
+            return Err(storage_full("avatar count quota reached"));
+        }
+        let used_bytes: u64 = next.values().map(|record| record.bytes).sum();
+        if used_bytes > self.limits.bytes {
+            return Err(storage_full("avatar byte quota reached"));
+        }
 
         std::fs::write(&temp_path, bytes)?;
 
@@ -167,14 +203,35 @@ impl Store {
         }
     }
 
+    /// Refuse a batch before its upstream render when the count ceiling is
+    /// already reached. Expired records do not count: reads ignore them.
+    pub fn can_admit(&self, additional: usize) -> io::Result<()> {
+        let now = Utc::now();
+        let live = self
+            .lock()
+            .values()
+            .filter(|record| record.expires_at > now)
+            .count();
+        if live + additional > self.limits.avatars {
+            return Err(storage_full("avatar count quota reached"));
+        }
+        Ok(())
+    }
+
     pub fn get(&self, id: &str) -> Option<AvatarRecord> {
-        self.lock().get(id).cloned()
+        let now = Utc::now();
+        self.lock()
+            .get(id)
+            .filter(|record| record.expires_at > now)
+            .cloned()
     }
 
     pub fn read_image(&self, id: &str) -> io::Result<Option<Vec<u8>>> {
-        let Some(path) = self.image_path(id) else {
+        if self.get(id).is_none() {
             return Ok(None);
-        };
+        }
+        // `get` above proves the id is valid, so the file name is safe.
+        let path = self.data_dir.join(format!("{id}.png"));
         match std::fs::read(path) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -211,10 +268,11 @@ impl Store {
     }
 
     pub fn list_session(&self, session_id: &str) -> Vec<AvatarRecord> {
+        let now = Utc::now();
         let records = self.lock();
         let mut matched: Vec<AvatarRecord> = records
             .values()
-            .filter(|r| r.session_id == session_id)
+            .filter(|r| r.session_id == session_id && r.expires_at > now)
             .cloned()
             .collect();
         matched.sort_by_key(|r| std::cmp::Reverse(r.created_at));
@@ -222,9 +280,10 @@ impl Store {
     }
 
     pub fn count_session(&self, session_id: &str) -> usize {
+        let now = Utc::now();
         self.lock()
             .values()
-            .filter(|r| r.session_id == session_id)
+            .filter(|r| r.session_id == session_id && r.expires_at > now)
             .count()
     }
 
@@ -235,9 +294,10 @@ impl Store {
     pub fn reserve_capacity(&self, session_id: &str, additional: usize) -> io::Result<()> {
         let guard = self.lock();
         let mut pend = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Utc::now();
         let session_count = guard
             .values()
-            .filter(|r| r.session_id == session_id)
+            .filter(|r| r.session_id == session_id && r.expires_at > now)
             .count();
         let reserved = pend.get(session_id).copied().unwrap_or(0);
         if session_count + reserved + additional > crate::models::MAX_SESSION_AVATARS {
@@ -348,6 +408,7 @@ mod tests {
             created_at: Utc::now(),
             expires_at,
             session_id: session.into(),
+            bytes: 0,
         }
     }
 
@@ -514,9 +575,11 @@ mod tests {
             "cleanup_expired must fail when persist fails"
         );
 
-        // The expired record must NOT be unlinked: still in index and on disk.
-        assert!(store.get(ID_A).is_some());
+        // The expired record must NOT be unlinked: still in the index and on
+        // disk, even though reads now hide it.
         assert!(store.image_path(ID_A).unwrap().exists());
+        let on_disk = load_index(&dir.path().join("index.json")).unwrap();
+        assert!(on_disk.contains_key(ID_A));
         assert!(store.get(ID_B).is_some());
     }
 
@@ -672,6 +735,7 @@ mod extra_tests {
             created_at: Utc::now(),
             expires_at: Utc::now() + Duration::days(1),
             session_id: session.to_string(),
+            bytes: 0,
         }
     }
 
@@ -848,6 +912,7 @@ mod failure_tests {
             created_at: Utc::now(),
             expires_at: Utc::now() + Duration::days(1),
             session_id: session.to_string(),
+            bytes: 0,
         }
     }
 
@@ -904,5 +969,29 @@ mod failure_tests {
         chmod(dir.path(), 0o755);
 
         assert!(reopened.is_ok());
+    }
+
+    #[test]
+    fn save_refuses_a_record_over_the_global_count_ceiling() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::with_limits(
+            dir.path().to_path_buf(),
+            Limits {
+                avatars: 1,
+                bytes: 1024,
+            },
+        )
+        .unwrap();
+        let first = uuid::Uuid::now_v7().to_string();
+        let second = uuid::Uuid::now_v7().to_string();
+
+        store.save(record(&first, "s"), b"a").unwrap();
+        let error = store
+            .save(record(&second, "s"), b"b")
+            .expect_err("the ceiling is one avatar");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+        assert!(error.to_string().contains("count quota"));
+        assert!(store.get(&second).is_none());
     }
 }

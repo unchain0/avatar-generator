@@ -1590,3 +1590,21 @@ async fn delete_confirmation_and_button_carry_the_avatar_seed() {
     assert!(html.contains(r#"data-confirm-delete="Excluir o avatar {seed}?""#));
     assert!(html.contains(&format!(r#"data-seed="{short}""#)));
 }
+
+#[tokio::test]
+async fn archive_states_are_translated_in_the_page() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+
+    let (_, _, body) = send(&app, get("/", None)).await;
+    let html = String::from_utf8(body).unwrap();
+    assert!(html.contains(r#"data-msg-archive-empty="Não há avatares para baixar.""#));
+    assert!(html.contains(r#"data-msg-rate-limited="Muitos pedidos. Tente de novo em um minuto.""#));
+    assert!(html.contains(r#"data-msg-archive-ready="ZIP baixado.""#));
+
+    let (_, _, body) = send(&app, get("/", Some("lang=en"))).await;
+    let html = String::from_utf8(body).unwrap();
+    assert!(html.contains(r#"data-msg-archive-empty="There are no avatars to download.""#));
+    assert!(html.contains(r#"data-msg-rate-limited="Too many requests. Try again in a minute.""#));
+    assert!(html.contains(r#"data-msg-archive-ready="ZIP downloaded.""#));
+}

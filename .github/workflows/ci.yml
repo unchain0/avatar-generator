@@ -57,66 +57,13 @@ jobs:
       - name: Coverage
         run: |
           set -euo pipefail
+          # The gate must fail on the mistake before it is trusted with the tree.
+          python3 scripts/coverage-gate.py --self-test
           cargo llvm-cov --all-targets --lcov --output-path lcov.info
-          # Nomeia as linhas sem cobertura antes do gate falhar; sem isso o log
-          # mostra só a porcentagem e ninguém sabe o que testar.
-          cargo llvm-cov report --text --show-missing-lines \
-            --ignore-filename-regex 'src/main\.rs|/registry/' \
-            | grep -E '^[[:space:]]*[0-9]+\|[[:space:]]+0\|' || true
-          # Exclusões declaradas em docs/coverage-policy.md.
+          # Regions and the summary are printed for the record; the decision is
+          # on real lines only (docs/coverage-policy.md).
           cargo llvm-cov report --ignore-filename-regex 'src/main\.rs|/registry/'
-          cargo llvm-cov report --json \
-            --ignore-filename-regex 'src/main\.rs|/registry/' > coverage.json
-          python3 - <<'PY'
-          import json
-          import sys
-
-          # Regra e resíduo declarados em docs/coverage-policy.md.
-          # Linhas que o resumo desconta sem existirem no arquivo (expansão de
-          # macro e pânico de invariante, 2026-11-13). Qualquer linha além
-          # disso reprova; qualquer arquivo fora desta lista tolera zero.
-          ALLOWED_MISSED_LINES = {"handlers.rs": 2, "store.rs": 2}
-
-          with open("coverage.json", encoding="utf-8") as handle:
-              data = json.load(handle)["data"][0]
-
-          totals = data["totals"]
-          lines_total = int(totals["lines"]["count"])
-          lines_covered = int(totals["lines"]["covered"])
-          missed = lines_total - lines_covered
-          allowed = sum(ALLOWED_MISSED_LINES.values())
-          lines = float(totals["lines"]["percent"])
-          regions = float(totals["regions"]["percent"])
-          print(
-              f"Coverage gate: lines={lines:.2f}% ({missed} sem cobertura, "
-              f"resíduo declarado {allowed}), regions={regions:.2f}% "
-              f"(informativo: a contagem muda com a versão do LLVM)"
-          )
-
-          failed = False
-          if lines_total == 0:
-              print("no instrumented lines found", file=sys.stderr)
-              failed = True
-          elif missed > allowed:
-              print(f"total lines: {missed} without coverage, allowed {allowed}", file=sys.stderr)
-              failed = True
-
-          for entry in data["files"]:
-              name = entry["filename"].rsplit("/", 1)[-1]
-              summary = entry["summary"]
-              file_missed = int(summary["lines"]["count"]) - int(summary["lines"]["covered"])
-              file_allowed = ALLOWED_MISSED_LINES.get(name, 0)
-              if file_missed <= file_allowed:
-                  continue
-              print(
-                  f"file {entry['filename']}: {file_missed} lines without coverage, "
-                  f"allowed {file_allowed}",
-                  file=sys.stderr,
-              )
-              failed = True
-
-          sys.exit(1 if failed else 0)
-          PY
+          python3 scripts/coverage-gate.py lcov.info
 
   audit:
     runs-on: ubuntu-latest

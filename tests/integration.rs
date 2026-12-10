@@ -1418,3 +1418,63 @@ async fn a_lost_png_is_not_found_even_for_its_owner() {
     let (download, _, _) = send(&app, get(&format!("/download/{id}"), Some(&cookie))).await;
     assert_eq!(download, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn preview_rejects_sizes_outside_the_renderer_range() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+
+    for size in [15, 1025] {
+        let (status, _, body) = send(
+            &app,
+            get(
+                &format!("/preview?set=set1&background=none&size={size}"),
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "size {size}");
+        assert_eq!(
+            String::from_utf8_lossy(&body),
+            format!("invalid size {size}, allowed: 16..=1024")
+        );
+    }
+}
+
+#[tokio::test]
+async fn gallery_card_says_that_the_timestamp_is_the_expiry() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+    let (cookie, _id) = generate_one(&app).await;
+
+    let (_, _, body) = send(&app, get("/", Some(&cookie))).await;
+    let html = String::from_utf8(body).unwrap();
+    assert!(
+        html.contains(" · expira em "),
+        "the Portuguese card must label the timestamp as the expiry"
+    );
+
+    let english = format!("{cookie}; lang=en");
+    let (_, _, body) = send(&app, get("/", Some(&english))).await;
+    let html = String::from_utf8(body).unwrap();
+    assert!(
+        html.contains(" · expires "),
+        "the English card must label the timestamp as the expiry"
+    );
+}
+
+#[tokio::test]
+async fn index_carries_translated_native_validation_messages() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+
+    let (_, _, body) = send(&app, get("/", None)).await;
+    let html = String::from_utf8(body).unwrap();
+    assert!(html.contains(r#"data-msg-invalid="Informe uma quantidade entre 1 e 50.""#));
+    assert!(html.contains(r#"data-msg-ttl-invalid="Informe dias entre 1 e 7.""#));
+
+    let (_, _, body) = send(&app, get("/", Some("lang=en"))).await;
+    let html = String::from_utf8(body).unwrap();
+    assert!(html.contains(r#"data-msg-invalid="Enter a count between 1 and 50.""#));
+    assert!(html.contains(r#"data-msg-ttl-invalid="Enter days between 1 and 7.""#));
+}

@@ -14,6 +14,12 @@ pub const MAX_TOTAL_AVATARS: usize = 10_000;
 pub const MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_ARCHIVE_BYTES: usize = 100 * 1024 * 1024;
 
+/// Bounds and default for a live preview, which takes any square size the
+/// renderer supports instead of the fixed avatar list.
+pub const PREVIEW_MIN_SIZE: u32 = 16;
+pub const PREVIEW_MAX_SIZE: u32 = 1024;
+pub const PREVIEW_DEFAULT_SIZE: u32 = 300;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RoboSet {
     #[serde(rename = "set1")]
@@ -137,6 +143,28 @@ pub enum ValidationError {
     TtlDays,
     #[error(transparent)]
     Parse(#[from] ParseError),
+}
+
+/// Why a live preview was rejected. The handler answers 400 with the Display
+/// text, exactly like the generation endpoints do with `ValidationError`.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum PreviewQueryError {
+    #[error(transparent)]
+    Parse(#[from] ParseError),
+    #[error("invalid size {size}, allowed: {min}..={max}")]
+    Size { size: u32, min: u32, max: u32 },
+}
+
+pub fn validate_preview_size(size: u32) -> Result<u32, PreviewQueryError> {
+    if (PREVIEW_MIN_SIZE..=PREVIEW_MAX_SIZE).contains(&size) {
+        Ok(size)
+    } else {
+        Err(PreviewQueryError::Size {
+            size,
+            min: PREVIEW_MIN_SIZE,
+            max: PREVIEW_MAX_SIZE,
+        })
+    }
 }
 
 pub fn validate_generate_request(
@@ -298,6 +326,34 @@ mod tests {
         let mut req = base_request();
         req.size = 123;
         assert!(validate_generate_request(&req, DEFAULT_TTL_DAYS).is_err());
+    }
+
+    #[test]
+    fn preview_size_bounds_are_typed() {
+        assert_eq!(validate_preview_size(PREVIEW_MIN_SIZE).unwrap(), 16);
+        assert_eq!(validate_preview_size(PREVIEW_MAX_SIZE).unwrap(), 1024);
+
+        for size in [PREVIEW_MIN_SIZE - 1, PREVIEW_MAX_SIZE + 1] {
+            let error = validate_preview_size(size).unwrap_err();
+            assert_eq!(
+                error,
+                PreviewQueryError::Size {
+                    size,
+                    min: PREVIEW_MIN_SIZE,
+                    max: PREVIEW_MAX_SIZE,
+                }
+            );
+            assert_eq!(
+                error.to_string(),
+                format!("invalid size {size}, allowed: 16..=1024")
+            );
+        }
+    }
+
+    #[test]
+    fn preview_error_keeps_the_parse_message() {
+        let error = PreviewQueryError::from(ParseError::Set("set9".into()));
+        assert_eq!(error.to_string(), "invalid set 'set9', expected set1..set5");
     }
 
     #[test]

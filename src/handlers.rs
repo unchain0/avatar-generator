@@ -1,6 +1,7 @@
 use crate::models::{
-    derive_seed, random_base_seed, validate_generate_request, AvatarOptions, AvatarRecord,
-    AvatarView, Background, GenerateRequest, GenerateResponse, RoboSet,
+    derive_seed, random_base_seed, validate_generate_request, validate_preview_size, AvatarOptions,
+    AvatarRecord, AvatarView, Background, GenerateRequest, GenerateResponse, PreviewQueryError,
+    RoboSet, PREVIEW_DEFAULT_SIZE,
 };
 use crate::upstream::{avatar_url, fetch_avatar};
 use crate::AppState;
@@ -65,6 +66,7 @@ struct Texts {
     bg_none: &'static str,
     size_label: &'static str,
     ttl_label: &'static str,
+    expires_label: &'static str,
     generate_btn: &'static str,
     download_all_btn: &'static str,
     clear_all_btn: &'static str,
@@ -82,6 +84,7 @@ struct Texts {
     msg_cleared: &'static str,
     msg_error: &'static str,
     msg_invalid: &'static str,
+    msg_ttl_invalid: &'static str,
 }
 
 fn texts(lang: Lang) -> Texts {
@@ -107,6 +110,7 @@ fn texts(lang: Lang) -> Texts {
             bg_none: "None",
             size_label: "Size",
             ttl_label: "Keep for (days)",
+            expires_label: "expires",
             generate_btn: "Generate avatars",
             download_all_btn: "Download ZIP",
             clear_all_btn: "Clear all",
@@ -124,6 +128,7 @@ fn texts(lang: Lang) -> Texts {
             msg_cleared: "Session cleared.",
             msg_error: "Something went wrong. Please try again.",
             msg_invalid: "Enter a count between 1 and 50.",
+            msg_ttl_invalid: "Enter days between 1 and 7.",
         },
         Lang::PtBr => Texts {
             app_title: "Gerador de Avatares RoboHash",
@@ -146,6 +151,7 @@ fn texts(lang: Lang) -> Texts {
             bg_none: "Nenhum",
             size_label: "Tamanho",
             ttl_label: "Guardar por (dias)",
+            expires_label: "expira em",
             generate_btn: "Gerar avatares",
             download_all_btn: "Baixar ZIP",
             clear_all_btn: "Limpar tudo",
@@ -164,6 +170,7 @@ fn texts(lang: Lang) -> Texts {
             msg_cleared: "Sess\u{e3}o limpa.",
             msg_error: "Algo deu errado. Tente novamente.",
             msg_invalid: "Informe uma quantidade entre 1 e 50.",
+            msg_ttl_invalid: "Informe dias entre 1 e 7.",
         },
     }
 }
@@ -439,8 +446,6 @@ pub async fn generate(
 
 const PREVIEW_SEED: &str = "avatar-preview";
 const PREVIEW_CACHE: &str = "public, max-age=600";
-const PREVIEW_MIN_SIZE: u32 = 16;
-const PREVIEW_MAX_SIZE: u32 = 1024;
 const PREVIEW_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
 const PREVIEW_CACHE_CAPACITY: usize = 96;
 
@@ -501,22 +506,30 @@ pub async fn preview(
 ) -> Response {
     let set = match RoboSet::parse(&query.set) {
         Ok(set) => set,
-        Err(err) => return (StatusCode::BAD_REQUEST, err.to_string()).into_response(),
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                PreviewQueryError::from(err).to_string(),
+            )
+                .into_response();
+        }
     };
     let background = match Background::parse(query.background.as_deref().unwrap_or("none")) {
         Ok(background) => background,
-        Err(err) => return (StatusCode::BAD_REQUEST, err.to_string()).into_response(),
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                PreviewQueryError::from(err).to_string(),
+            )
+                .into_response();
+        }
     };
     // Previews are not stored, so they take any square size the renderer
     // supports; only the bound matters.
-    let size = query.size.unwrap_or(300);
-    if !(PREVIEW_MIN_SIZE..=PREVIEW_MAX_SIZE).contains(&size) {
-        return (
-            StatusCode::BAD_REQUEST,
-            format!("invalid size {size}, allowed: {PREVIEW_MIN_SIZE}..={PREVIEW_MAX_SIZE}"),
-        )
-            .into_response();
-    }
+    let size = match validate_preview_size(query.size.unwrap_or(PREVIEW_DEFAULT_SIZE)) {
+        Ok(size) => size,
+        Err(err) => return (StatusCode::BAD_REQUEST, err.to_string()).into_response(),
+    };
 
     let key = (format!("{}-{}", set.as_str(), background.as_str()), size);
     if let Some(bytes) = state.preview_cache.get(&key) {

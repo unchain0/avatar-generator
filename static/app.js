@@ -19,6 +19,25 @@
         return document.getElementById(id).value;
     }
 
+    // Browser validation bubbles ignore the page language, so the two ranged
+    // fields carry the translated message themselves.
+    function bindTranslatedValidity() {
+        const messages = {
+            count: body.dataset.msgInvalid,
+            ttl_days: body.dataset.msgTtlInvalid,
+        };
+        Object.keys(messages).forEach(function (id) {
+            const field = document.getElementById(id);
+            if (!field) return;
+            field.addEventListener("invalid", function () {
+                field.setCustomValidity(messages[id] || "");
+            });
+            field.addEventListener("input", function () {
+                field.setCustomValidity("");
+            });
+        });
+    }
+
     function previewPath(set, background, size) {
         const params = new URLSearchParams({ set: set, background: background, size: String(size) });
         return "/preview?" + params.toString();
@@ -159,6 +178,7 @@
         }
     });
     trackPreviewErrors();
+    bindTranslatedValidity();
     updatePreviews();
 
     form.addEventListener("submit", generate);

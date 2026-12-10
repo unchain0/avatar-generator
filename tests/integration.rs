@@ -1555,3 +1555,38 @@ async fn trusted_proxy_forwarded_for_separates_buckets() {
     .await;
     assert_eq!(second, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn ttl_field_states_its_range_and_the_gallery_title_takes_focus() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+
+    let (_, _, body) = send(&app, get("/", None)).await;
+    let html = String::from_utf8(body).unwrap();
+    assert!(html.contains(r#"<p class="hint" id="ttl-hint">1 a 7 dias</p>"#));
+    assert!(html.contains(r#"aria-describedby="ttl-hint""#));
+    assert!(html.contains(r#"<h2 id="galleryTitle" tabindex="-1">"#));
+
+    let (_, _, body) = send(&app, get("/", Some("lang=en"))).await;
+    let html = String::from_utf8(body).unwrap();
+    assert!(html.contains(r#"<p class="hint" id="ttl-hint">1 to 7 days</p>"#));
+}
+
+#[tokio::test]
+async fn delete_confirmation_and_button_carry_the_avatar_seed() {
+    let server = MockServer::start().await;
+    let (app, _dir) = harness(&server, 100).await;
+    let body =
+        json!({"count": 1, "seed": "named", "set": "set1", "background": "none", "size": 100});
+    let (status, headers, payload) =
+        send(&app, json_request("POST", "/generate", body, None)).await;
+    assert_eq!(status, StatusCode::OK);
+    let payload: Value = serde_json::from_slice(&payload).unwrap();
+    let short = payload["avatars"][0]["seed_short"].as_str().unwrap();
+    let cookie = session_cookie(&headers);
+
+    let (_, _, body) = send(&app, get("/", Some(&cookie))).await;
+    let html = String::from_utf8(body).unwrap();
+    assert!(html.contains(r#"data-confirm-delete="Excluir o avatar {seed}?""#));
+    assert!(html.contains(&format!(r#"data-seed="{short}""#)));
+}

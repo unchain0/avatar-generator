@@ -19,6 +19,7 @@
     data-msg-cleared="{{ t.msg_cleared }}"
     data-msg-error="{{ t.msg_error }}"
     data-msg-invalid="{{ t.msg_invalid }}"
+    data-msg-ttl-invalid="{{ t.msg_ttl_invalid }}"
     data-msg-preview-unavailable="{{ t.preview_unavailable }}"
 >
     <a class="skip" href="#main">{{ t.skip_to_content }}</a>
@@ -155,7 +156,7 @@
                 {% for avatar in avatars %}
                 <article class="card" data-id="{{ avatar.id }}">
                     <img src="/avatar/{{ avatar.id }}" alt="" loading="lazy" width="{{ avatar.size }}" height="{{ avatar.size }}">
-                    <p class="line">{{ avatar.set }} · {{ avatar.background }} · {{ avatar.expires_at }} UTC</p>
+                    <p class="line">{{ avatar.set }} · {{ avatar.background }} · {{ t.expires_label }} {{ avatar.expires_at }} UTC</p>
                     <p class="seed" title="{{ avatar.seed }}">{{ avatar.seed_short }}</p>
                     <div class="card-act">
                         <a class="download" href="/download/{{ avatar.id }}" download aria-label="{{ t.download }} avatar {{ avatar.seed_short }}">{{ t.download }}</a>

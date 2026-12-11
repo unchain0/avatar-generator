@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+pub use avatar_leptos::AvatarView;
+
 pub const MIN_COUNT: u32 = 1;
 pub const MAX_COUNT: u32 = 50;
 pub const VALID_SIZES: [u32; 9] = [50, 100, 200, 300, 400, 500, 640, 800, 1024];
@@ -233,17 +235,6 @@ pub struct AvatarRecord {
     #[serde(default)]
     pub bytes: u64,
     pub session_id: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct AvatarView {
-    pub id: String,
-    pub seed: String,
-    pub seed_short: String,
-    pub set: String,
-    pub background: String,
-    pub size: u32,
-    pub expires_at: String,
 }
 
 impl AvatarRecord {

@@ -1,5 +1,13 @@
 //! Fatia 0 da migração do avatar para Leptos: página estática em SSR.
 
+pub mod index;
+pub mod texts;
+
+#[cfg(feature = "ssr")]
+pub use index::index_html;
+pub use index::{AvatarView, IndexBody, IndexPage, IndexProps};
+pub use texts::{Lang, Texts, EN, PT_BR};
+
 use leptos::prelude::*;
 
 /// Página da fatia, renderizada por `leptos::ssr` no servidor.
@@ -45,7 +53,31 @@ async fn page() -> axum::response::Html<String> {
     axum::response::Html(page_html())
 }
 
-/// Fatia 0 é somente SSR: a página não carrega bundle de cliente.
+/// Entry point of the cargo-leptos bundle: rebuilds the index tree from the
+/// props embedded in the document and hydrates the server-rendered DOM.
 #[cfg(feature = "hydrate")]
 #[wasm_bindgen::prelude::wasm_bindgen]
-pub fn hydrate() {}
+pub fn hydrate(props: String) {
+    let Ok(mut props) = serde_json::from_str::<IndexProps>(&props) else {
+        return;
+    };
+    props.texts = Lang::parse(&props.lang).texts();
+    let IndexProps {
+        lang,
+        texts,
+        default_ttl,
+        max_ttl,
+        avatars,
+    } = props;
+    leptos::mount::hydrate_body(move || {
+        view! {
+            <IndexBody
+                lang=lang
+                texts=texts
+                default_ttl=default_ttl
+                max_ttl=max_ttl
+                avatars=avatars
+            />
+        }
+    });
+}

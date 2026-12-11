@@ -1,0 +1,32 @@
+[workspace]
+
+[package]
+name = "avatar-leptos"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+leptos = "0.8.23"
+wasm-bindgen = { version = "0.2.129", optional = true }
+axum = { version = "0.8", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"], optional = true }
+
+[features]
+default = ["ssr"]
+hydrate = ["leptos/hydrate", "dep:wasm-bindgen"]
+ssr = ["leptos/ssr", "dep:axum", "dep:tokio"]
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
+[package.metadata.leptos]
+output-name = "avatar-leptos"
+site-root = "target/site"
+site-pkg-dir = "pkg"
+bin-features = ["ssr"]
+lib-features = ["hydrate"]

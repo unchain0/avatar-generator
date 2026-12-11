@@ -1,0 +1,51 @@
+//! Fatia 0 da migração do avatar para Leptos: página estática em SSR.
+
+use leptos::prelude::*;
+
+/// Página da fatia, renderizada por `leptos::ssr` no servidor.
+#[component]
+pub fn SlicePage() -> impl IntoView {
+    view! {
+        <html lang="pt-BR">
+            <head>
+                <meta charset="utf-8"/>
+                <title>"Avatar · Leptos"</title>
+            </head>
+            <body>
+                <main>
+                    <h1>"Avatar generator"</h1>
+                    <p>"Fatia 0: página estática renderizada por Leptos SSR."</p>
+                </main>
+            </body>
+        </html>
+    }
+}
+
+/// Documento completo com a página da fatia.
+#[cfg(feature = "ssr")]
+pub fn page_html() -> String {
+    format!("<!DOCTYPE html>{}", view! { <SlicePage/> }.to_html())
+}
+
+/// Rotas da fatia, para montar ao lado do servidor atual.
+#[cfg(feature = "ssr")]
+pub fn routes() -> axum::Router {
+    axum::Router::new()
+        .route("/healthz", axum::routing::get(healthz))
+        .route("/__leptos", axum::routing::get(page))
+}
+
+#[cfg(feature = "ssr")]
+async fn healthz() -> &'static str {
+    "ok"
+}
+
+#[cfg(feature = "ssr")]
+async fn page() -> axum::response::Html<String> {
+    axum::response::Html(page_html())
+}
+
+/// Fatia 0 é somente SSR: a página não carrega bundle de cliente.
+#[cfg(feature = "hydrate")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn hydrate() {}

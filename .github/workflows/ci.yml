@@ -43,6 +43,40 @@ jobs:
       - name: Test
         run: cargo test --all-targets
 
+  leptos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: leptos-slice
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy, llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: leptos-slice -> target
+      - name: Install cargo-leptos
+        run: cargo install cargo-leptos --locked --version 0.3.10
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --all-targets
+      - name: Leptos build
+        run: cargo leptos build
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Coverage (100% gate)
+        run: |
+          set -euo pipefail
+          python3 ../scripts/coverage-gate.py --self-test
+          cargo llvm-cov --all-targets --lcov --output-path lcov.info
+          python3 ../scripts/coverage-gate.py lcov.info
+
   coverage:
     runs-on: ubuntu-latest
     timeout-minutes: 20

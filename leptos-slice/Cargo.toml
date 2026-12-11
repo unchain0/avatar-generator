@@ -1,5 +1,3 @@
-[workspace]
-
 [package]
 name = "avatar-leptos"
 version = "0.1.0"
@@ -16,9 +14,10 @@ axum = { version = "0.8", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"], optional = true }
 
 [features]
-default = ["ssr"]
+default = ["server"]
 hydrate = ["leptos/hydrate", "dep:wasm-bindgen"]
-ssr = ["leptos/ssr", "dep:axum", "dep:tokio"]
+ssr = ["leptos/ssr"]
+server = ["ssr", "dep:axum", "dep:tokio"]
 
 [dev-dependencies]
 http-body-util = "0.1"
@@ -28,5 +27,5 @@ tower = { version = "0.5", features = ["util"] }
 output-name = "avatar-leptos"
 site-root = "target/site"
 site-pkg-dir = "pkg"
-bin-features = ["ssr"]
+bin-features = ["server"]
 lib-features = ["hydrate"]

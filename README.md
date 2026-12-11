@@ -105,6 +105,7 @@ docker run --rm -p 8080:8080 -v avatar-generator-data:/data avatar-generator
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/healthz` | Liveness probe, returns `ok`. |
+| `GET` | `/__leptos` | Static page rendered by Leptos SSR (migration slice). |
 | `GET` | `/` | Rendered gallery for the current session. |
 | `GET` | `/preview` | PNG preview for the UI. Query: `set`, `background`, `size`. |
 | `POST` | `/generate` | Generate a batch. JSON: `count`, `seed`, `set`, `background`, `size`, `ttl_days`. |

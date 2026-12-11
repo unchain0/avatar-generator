@@ -28,19 +28,19 @@ pub fn page_html() -> String {
 }
 
 /// Rotas da fatia, para montar ao lado do servidor atual.
-#[cfg(feature = "ssr")]
+#[cfg(feature = "server")]
 pub fn routes() -> axum::Router {
     axum::Router::new()
         .route("/healthz", axum::routing::get(healthz))
         .route("/__leptos", axum::routing::get(page))
 }
 
-#[cfg(feature = "ssr")]
+#[cfg(feature = "server")]
 async fn healthz() -> &'static str {
     "ok"
 }
 
-#[cfg(feature = "ssr")]
+#[cfg(feature = "server")]
 async fn page() -> axum::response::Html<String> {
     axum::response::Html(page_html())
 }

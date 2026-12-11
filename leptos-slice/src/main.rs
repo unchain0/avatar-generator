@@ -1,6 +1,6 @@
 //! Servidor da fatia Leptos: `/healthz` e `/__leptos`.
 
-#[cfg(feature = "ssr")]
+#[cfg(feature = "server")]
 #[tokio::main]
 async fn main() {
     let port = std::env::var("PORT")
@@ -16,5 +16,5 @@ async fn main() {
         .expect("serve the slice");
 }
 
-#[cfg(not(feature = "ssr"))]
+#[cfg(not(feature = "server"))]
 fn main() {}

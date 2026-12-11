@@ -25,6 +25,8 @@ static files in `static/`, avatars and the session index on disk under
   headers middleware; `src/rate.rs` limiter; `src/config.rs` env config.
 - `templates/` Askama templates; `static/` served as-is; `tests/integration.rs`
   HTTP-level tests.
+- `leptos-slice/` isolated Leptos SSR crate; the app mounts its static page at
+  `GET /__leptos` without changing the existing screens.
 
 ## Validation ladder
 

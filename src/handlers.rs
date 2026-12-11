@@ -243,6 +243,11 @@ pub async fn healthz() -> &'static str {
     "ok"
 }
 
+/// Fatia 0: página estática renderizada por Leptos SSR.
+pub async fn leptos_page() -> Html<String> {
+    Html(avatar_leptos::page_html())
+}
+
 pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let session = session_id(&headers);
     let current_lang = lang(&headers);

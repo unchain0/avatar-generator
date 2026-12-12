@@ -5,7 +5,7 @@ use crate::models::{
 };
 use crate::upstream::{avatar_url, fetch_avatar};
 use crate::AppState;
-use askama::Template;
+use avatar_leptos::{IndexProps, Lang};
 use axum::{
     extract::{ConnectInfo, Path as AxumPath, Query, State},
     http::{
@@ -28,174 +28,6 @@ const SESSION_COOKIE: &str = "avatar_session_id";
 const LANG_COOKIE: &str = "lang";
 const DEFAULT_LANG: &str = "pt-br";
 const SESSION_COOKIE_MAX_AGE: i64 = crate::models::MAX_TTL_DAYS * 24 * 60 * 60;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Lang {
-    PtBr,
-    En,
-}
-
-impl Lang {
-    fn parse(value: &str) -> Self {
-        if value.eq_ignore_ascii_case("en") {
-            Lang::En
-        } else {
-            Lang::PtBr
-        }
-    }
-}
-
-struct Texts {
-    app_title: &'static str,
-    page_title: &'static str,
-    title: &'static str,
-    lede: &'static str,
-    count_label: &'static str,
-    seed_label: &'static str,
-    seed_placeholder: &'static str,
-    seed_note: &'static str,
-    set_label: &'static str,
-    background_label: &'static str,
-    preview_label: &'static str,
-    preview_unavailable: &'static str,
-    skip_to_content: &'static str,
-    gallery_title: &'static str,
-    empty_title: &'static str,
-    empty_hint: &'static str,
-    footer_note: &'static str,
-    bg_none: &'static str,
-    size_label: &'static str,
-    ttl_label: &'static str,
-    ttl_hint: &'static str,
-    expires_label: &'static str,
-    generate_btn: &'static str,
-    download_all_btn: &'static str,
-    clear_all_btn: &'static str,
-    lang_nav_label: &'static str,
-    count_hint: &'static str,
-    new_tab: &'static str,
-    avatar_alt: &'static str,
-    download: &'static str,
-    delete: &'static str,
-    confirm_delete: &'static str,
-    confirm_clear: &'static str,
-    msg_generating: &'static str,
-    msg_generated: &'static str,
-    msg_deleted: &'static str,
-    msg_cleared: &'static str,
-    msg_error: &'static str,
-    msg_invalid: &'static str,
-    msg_ttl_invalid: &'static str,
-    msg_archive_empty: &'static str,
-    msg_rate_limited: &'static str,
-    msg_archive_ready: &'static str,
-}
-
-fn texts(lang: Lang) -> Texts {
-    match lang {
-        Lang::En => Texts {
-            app_title: "RoboHash Avatar Generator",
-            page_title: "RoboHash Avatars",
-            title: "RoboHash avatar generator",
-            lede: "Seeded robot avatars from a local RoboHash library. Pick a set, a background and a size.",
-            count_label: "How many",
-            seed_label: "Seed",
-            seed_placeholder: "Blank means random",
-            seed_note: "A blank seed creates a random avatar.",
-            set_label: "Set",
-            background_label: "Background",
-            preview_label: "Preview",
-            preview_unavailable: "Preview unavailable",
-            skip_to_content: "Skip to content",
-            gallery_title: "Saved avatars",
-            empty_title: "Nothing saved yet",
-            empty_hint: "Generate a batch to see the files here.",
-            footer_note: "Artwork from RoboHash, rendered on this server.",
-            bg_none: "None",
-            size_label: "Size",
-            ttl_label: "Keep for (days)",
-            ttl_hint: "1 to 7 days",
-            expires_label: "expires",
-            generate_btn: "Generate avatars",
-            download_all_btn: "Download ZIP",
-            clear_all_btn: "Clear all",
-            lang_nav_label: "Language",
-            count_hint: "1 to 50",
-            new_tab: "(opens in a new tab)",
-            avatar_alt: "Avatar",
-            download: "Download",
-            delete: "Delete",
-            confirm_delete: "Delete avatar {seed}?",
-            confirm_clear: "Clear all avatars in this session? This cannot be undone.",
-            msg_generating: "Generating avatars...",
-            msg_generated: "Avatars generated.",
-            msg_deleted: "Avatar deleted.",
-            msg_cleared: "Session cleared.",
-            msg_error: "Something went wrong. Please try again.",
-            msg_invalid: "Enter a count between 1 and 50.",
-            msg_ttl_invalid: "Enter days between 1 and 7.",
-            msg_archive_empty: "There are no avatars to download.",
-            msg_rate_limited: "Too many requests. Try again in a minute.",
-            msg_archive_ready: "ZIP downloaded.",
-        },
-        Lang::PtBr => Texts {
-            app_title: "Gerador de Avatares RoboHash",
-            page_title: "Avatares RoboHash",
-            title: "Gerador de avatares RoboHash",
-            lede: "Avatares de rob\u{f4} gerados por seed nesta m\u{e1}quina. Escolha conjunto, fundo e tamanho.",
-            count_label: "Quantidade",
-            seed_label: "Seed",
-            seed_placeholder: "Vazio gera aleat\u{f3}ria",
-            seed_note: "Seed vazia cria um avatar aleat\u{f3}rio.",
-            set_label: "Conjunto",
-            background_label: "Fundo",
-            preview_label: "Pr\u{e9}via",
-            preview_unavailable: "Pr\u{e9}via indispon\u{ed}vel",
-            skip_to_content: "Pular para o conte\u{fa}do",
-            gallery_title: "Avatares salvos",
-            empty_title: "Nada salvo ainda",
-            empty_hint: "Gere um lote para ver os arquivos aqui.",
-            footer_note: "Arte do RoboHash, renderizada neste servidor.",
-            bg_none: "Nenhum",
-            size_label: "Tamanho",
-            ttl_label: "Guardar por (dias)",
-            ttl_hint: "1 a 7 dias",
-            expires_label: "expira em",
-            generate_btn: "Gerar avatares",
-            download_all_btn: "Baixar ZIP",
-            clear_all_btn: "Limpar tudo",
-            lang_nav_label: "Idioma",
-            count_hint: "1 a 50",
-            new_tab: "(abre em nova aba)",
-            avatar_alt: "Avatar",
-            download: "Baixar",
-            delete: "Excluir",
-            confirm_delete: "Excluir o avatar {seed}?",
-            confirm_clear:
-                "Limpar todos os avatares desta sess\u{e3}o? Isso n\u{e3}o pode ser desfeito.",
-            msg_generating: "Gerando avatares...",
-            msg_generated: "Avatares gerados.",
-            msg_deleted: "Avatar exclu\u{ed}do.",
-            msg_cleared: "Sess\u{e3}o limpa.",
-            msg_error: "Algo deu errado. Tente novamente.",
-            msg_invalid: "Informe uma quantidade entre 1 e 50.",
-            msg_ttl_invalid: "Informe dias entre 1 e 7.",
-            msg_archive_empty: "N\u{e3}o h\u{e1} avatares para baixar.",
-            msg_rate_limited: "Muitos pedidos. Tente de novo em um minuto.",
-            msg_archive_ready: "ZIP baixado.",
-        },
-    }
-}
-
-#[derive(Template)]
-#[template(path = "index.html")]
-struct IndexTemplate {
-    avatars: Vec<AvatarView>,
-    lang: String,
-    max_ttl: i64,
-    default_ttl: i64,
-    t: Texts,
-}
 
 fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     let cookie_header = headers.get("cookie")?.to_str().ok()?;
@@ -251,10 +83,6 @@ pub async fn leptos_page() -> Html<String> {
 pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let session = session_id(&headers);
     let current_lang = lang(&headers);
-    let lang_code = match current_lang {
-        Lang::En => "en",
-        Lang::PtBr => "pt-br",
-    };
 
     let avatars: Vec<AvatarView> = state
         .store
@@ -263,17 +91,13 @@ pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Respons
         .map(AvatarRecord::view)
         .collect();
 
-    let template = IndexTemplate {
-        avatars,
-        lang: lang_code.to_string(),
+    let body = avatar_leptos::index_html(IndexProps {
+        lang: current_lang.code().to_string(),
+        texts: current_lang.texts(),
         default_ttl: state.config.default_ttl_days,
         max_ttl: crate::models::MAX_TTL_DAYS,
-        t: texts(current_lang),
-    };
-
-    // askama compiles the template at build time and renders into a String,
-    // so the only failure would be a write error that String cannot produce.
-    let body = template.render().unwrap_or_default();
+        avatars,
+    });
 
     let mut response = Html(body).into_response();
     response
@@ -822,6 +646,36 @@ pub async fn static_file(
         Err(e) => {
             let shown = file_path.to_string_lossy();
             error!("failed to read static file {shown}: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response()
+        }
+    }
+}
+
+/// Serves the cargo-leptos bundle from `LEPTOS_SITE_ROOT/pkg`. A missing
+/// bundle is a 404: the page keeps working through `app.js` alone.
+pub async fn pkg_file(AxumPath(path): AxumPath<String>) -> Response {
+    let root = std::env::var("LEPTOS_SITE_ROOT").unwrap_or_else(|_| "target/site".to_string());
+    let base = Path::new(&root).join("pkg");
+    let Some(file_path) = safe_join(&base, &path) else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+
+    if !file_path.is_file() {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
+
+    match tokio::fs::read(&file_path).await {
+        Ok(data) => {
+            let content_type = match file_path.extension().and_then(|ext| ext.to_str()) {
+                Some("js") => "text/javascript",
+                Some("wasm") => "application/wasm",
+                Some("css") => "text/css",
+                _ => "application/octet-stream",
+            };
+            ([(CONTENT_TYPE, content_type)], data).into_response()
+        }
+        Err(e) => {
+            error!("failed to read bundle file {}: {e}", file_path.display());
             (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response()
         }
     }

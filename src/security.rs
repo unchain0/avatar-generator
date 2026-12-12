@@ -55,7 +55,7 @@ fn add_security_headers(headers: &mut HeaderMap) {
     // Restrict scripts, styles, fonts, and connections to this origin.
     // Previews are proxied through /preview, so images stay same-origin.
     let csp = "default-src 'self'; \
-               script-src 'self'; \
+               script-src 'self' 'wasm-unsafe-eval'; \
                style-src 'self' 'unsafe-inline'; \
                img-src 'self' data:; \
                font-src 'self'; \
@@ -161,7 +161,9 @@ mod tests {
             .unwrap();
         assert!(csp.contains("default-src 'self'"));
         assert!(csp.contains("frame-ancestors 'none'"));
-        assert!(csp.contains("script-src 'self'"));
+        assert!(csp.contains("script-src 'self' 'wasm-unsafe-eval'"));
+        assert!(!csp.contains("'unsafe-eval'"));
+        assert!(!csp.contains("'unsafe-inline'; script-src"));
         assert!(csp.contains("style-src 'self' 'unsafe-inline'"));
 
         // HSTS

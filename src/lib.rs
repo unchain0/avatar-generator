@@ -72,7 +72,8 @@ pub fn app(state: AppState) -> Router {
             .route("/download/:id", get(handlers::download))
             .route("/download-all", get(handlers::download_all))
             .route("/clear-all", post(handlers::clear_all))
-            .route("/static/*path", get(handlers::static_file)),
+            .route("/static/*path", get(handlers::static_file))
+            .route("/pkg/*path", get(handlers::pkg_file)),
     )
     .with_state(state)
 }

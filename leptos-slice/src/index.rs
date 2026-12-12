@@ -627,3 +627,44 @@ pub fn index_html(props: IndexProps) -> String {
     };
     format!("<!DOCTYPE html>{}", page.to_html())
 }
+
+#[cfg(all(test, feature = "ssr"))]
+mod tests {
+    use super::{switch_language, LangSwitch};
+
+    fn rendered(lang: &str) -> String {
+        use leptos::prelude::RenderHtml;
+        leptos::prelude::view! { <LangSwitch lang=lang.to_string()/> }.to_html()
+    }
+
+    #[test]
+    fn lang_switch_renders_pt_and_en_with_the_pressed_button() {
+        let pt = rendered("pt-br");
+        assert!(pt.contains("data-lang=\"pt-br\""), "{pt}");
+        assert!(pt.contains("aria-label=\"Português (PT)\""), "{pt}");
+        assert!(pt.contains("aria-pressed=\"true\""), "{pt}");
+        assert!(pt.contains("class=\"on\""), "{pt}");
+        assert!(pt.contains("data-lang=\"en\""), "{pt}");
+        assert!(pt.contains("aria-label=\"English (EN)\""), "{pt}");
+        assert!(pt.contains(">PT</button>"), "{pt}");
+
+        let en = rendered("en");
+        assert!(en.contains("data-lang=\"en\""), "{en}");
+        assert!(
+            en.contains("<button type=\"button\" data-lang=\"en\" aria-label=\"English (EN)\" aria-pressed=\"true\" class=\"on\">"),
+            "{en}"
+        );
+        assert!(
+            en.contains("<button type=\"button\" data-lang=\"pt-br\" aria-label=\"Português (PT)\" aria-pressed=\"false\" class=\"\">"),
+            "{en}"
+        );
+    }
+
+    #[test]
+    fn switch_language_accepts_both_codes_without_hydration() {
+        // Native builds have no window; the call must stay a no-op instead of
+        // panicking, which is what the SSR render path relies on.
+        switch_language("en");
+        switch_language("pt-br");
+    }
+}

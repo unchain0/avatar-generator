@@ -300,7 +300,12 @@
     updatePreviews();
     announcePendingStatus();
 
-    form.addEventListener("submit", generate);
+    // With the Leptos bundle loaded the form submits through the server
+    // function; without it this handler is the one that speaks JSON.
+    form.addEventListener("submit", function (event) {
+        if (form.dataset.serverFn === "leptos") return;
+        generate(event);
+    });
     downloadAllBtn.addEventListener("click", downloadArchive);
     clearAllBtn.addEventListener("click", clearAll);
     gallery.addEventListener("click", function (event) {

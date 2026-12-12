@@ -58,22 +58,33 @@ fn build_client() -> reqwest::Client {
 }
 
 pub fn app(state: AppState) -> Router {
+    let generator: avatar_leptos::GeneratorHandle =
+        std::sync::Arc::new(handlers::AppAvatarGenerator {
+            state: state.clone(),
+        });
     with_http_layers(
         Router::new()
             .route("/healthz", get(handlers::healthz))
             .route("/__leptos", get(handlers::leptos_page))
             .route("/", get(handlers::index))
             .route("/generate", post(handlers::generate))
+            .route(
+                "/__leptos/api/{*fn_name}",
+                post(move |request: axum::extract::Request| {
+                    let generator = generator.clone();
+                    async move { avatar_leptos::serve_server_fn(generator, request).await }
+                }),
+            )
             .route("/preview", get(handlers::preview))
             .route(
-                "/avatar/:id",
+                "/avatar/{id}",
                 get(handlers::get_avatar).delete(handlers::delete_avatar),
             )
-            .route("/download/:id", get(handlers::download))
+            .route("/download/{id}", get(handlers::download))
             .route("/download-all", get(handlers::download_all))
             .route("/clear-all", post(handlers::clear_all))
-            .route("/static/*path", get(handlers::static_file))
-            .route("/pkg/*path", get(handlers::pkg_file)),
+            .route("/static/{*path}", get(handlers::static_file))
+            .route("/pkg/{*path}", get(handlers::pkg_file)),
     )
     .with_state(state)
 }

@@ -554,7 +554,6 @@ pub fn LangSwitch(lang: String) -> impl IntoView {
             aria-label="Português (PT)"
             aria-pressed=(!english).to_string()
             class=if english { "" } else { "on" }
-            on:click=move |_| switch_language("pt-br")
         >
             "PT"
         </button>
@@ -564,7 +563,6 @@ pub fn LangSwitch(lang: String) -> impl IntoView {
             aria-label="English (EN)"
             aria-pressed=english.to_string()
             class=if english { "on" } else { "" }
-            on:click=move |_| switch_language("en")
         >
             "EN"
         </button>
@@ -574,25 +572,21 @@ pub fn LangSwitch(lang: String) -> impl IntoView {
 
 /// Persists the chosen language and asks the server to render the page again,
 /// matching the cookie the server reads on the next request.
+#[cfg(feature = "hydrate")]
 pub(crate) fn switch_language(code: &str) {
-    #[cfg(feature = "hydrate")]
-    {
-        use wasm_bindgen::JsCast;
+    use wasm_bindgen::JsCast;
 
-        if let Some(window) = web_sys::window() {
-            if let Some(document) = window
-                .document()
-                .and_then(|document| document.dyn_into::<web_sys::HtmlDocument>().ok())
-            {
-                let _ = document.set_cookie(&format!(
-                    "lang={code}; Path=/; Max-Age=31536000; SameSite=Lax"
-                ));
-            }
-            let _ = window.location().reload();
+    if let Some(window) = web_sys::window() {
+        if let Some(document) = window
+            .document()
+            .and_then(|document| document.dyn_into::<web_sys::HtmlDocument>().ok())
+        {
+            let _ = document.set_cookie(&format!(
+                "lang={code}; Path=/; Max-Age=31536000; SameSite=Lax"
+            ));
         }
+        let _ = window.location().reload();
     }
-    #[cfg(not(feature = "hydrate"))]
-    let _ = code;
 }
 
 /// Renders the complete document for `GET /`.
@@ -630,7 +624,7 @@ pub fn index_html(props: IndexProps) -> String {
 
 #[cfg(all(test, feature = "ssr"))]
 mod tests {
-    use super::{switch_language, LangSwitch};
+    use super::LangSwitch;
 
     fn rendered(lang: &str) -> String {
         use leptos::prelude::RenderHtml;
@@ -658,13 +652,5 @@ mod tests {
             en.contains("<button type=\"button\" data-lang=\"pt-br\" aria-label=\"Português (PT)\" aria-pressed=\"false\" class=\"\">"),
             "{en}"
         );
-    }
-
-    #[test]
-    fn switch_language_accepts_both_codes_without_hydration() {
-        // Native builds have no window; the call must stay a no-op instead of
-        // panicking, which is what the SSR render path relies on.
-        switch_language("en");
-        switch_language("pt-br");
     }
 }

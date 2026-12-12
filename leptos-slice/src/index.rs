@@ -543,7 +543,6 @@ pub fn IndexBody(
 }
 
 /// The two language buttons, hydrated in place inside the server-rendered nav.
-#[cfg(feature = "hydrate")]
 #[component]
 pub fn LangSwitch(lang: String) -> impl IntoView {
     let english = lang == "en";
@@ -575,21 +574,25 @@ pub fn LangSwitch(lang: String) -> impl IntoView {
 
 /// Persists the chosen language and asks the server to render the page again,
 /// matching the cookie the server reads on the next request.
-#[cfg(feature = "hydrate")]
 pub(crate) fn switch_language(code: &str) {
-    use wasm_bindgen::JsCast;
+    #[cfg(feature = "hydrate")]
+    {
+        use wasm_bindgen::JsCast;
 
-    if let Some(window) = web_sys::window() {
-        if let Some(document) = window
-            .document()
-            .and_then(|document| document.dyn_into::<web_sys::HtmlDocument>().ok())
-        {
-            let _ = document.set_cookie(&format!(
-                "lang={code}; Path=/; Max-Age=31536000; SameSite=Lax"
-            ));
+        if let Some(window) = web_sys::window() {
+            if let Some(document) = window
+                .document()
+                .and_then(|document| document.dyn_into::<web_sys::HtmlDocument>().ok())
+            {
+                let _ = document.set_cookie(&format!(
+                    "lang={code}; Path=/; Max-Age=31536000; SameSite=Lax"
+                ));
+            }
+            let _ = window.location().reload();
         }
-        let _ = window.location().reload();
     }
+    #[cfg(not(feature = "hydrate"))]
+    let _ = code;
 }
 
 /// Renders the complete document for `GET /`.

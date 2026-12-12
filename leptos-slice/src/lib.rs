@@ -7,9 +7,7 @@ pub mod texts;
 
 #[cfg(feature = "ssr")]
 pub use index::index_html;
-#[cfg(feature = "hydrate")]
-pub use index::LangSwitch;
-pub use index::{AvatarView, IndexBody, IndexPage, IndexProps};
+pub use index::{AvatarView, IndexBody, IndexPage, IndexProps, LangSwitch};
 pub use texts::{Lang, Texts, EN, PT_BR};
 
 use leptos::prelude::*;

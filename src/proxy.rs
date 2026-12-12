@@ -107,6 +107,27 @@ pub fn client_ip(headers: &HeaderMap, peer: SocketAddr, trusted: &[Cidr]) -> IpA
     if !trusted.iter().any(|network| network.contains(peer.ip())) {
         return peer.ip();
     }
+    forwarded_ip(headers, trusted).unwrap_or_else(|| peer.ip())
+}
+
+/// Same policy when the transport may not report the peer.
+///
+/// Only the server-function path needs this: its request context carries the
+/// headers, and the connect info only when the server was started with it. A
+/// peer that the transport reported still wins; without one, the forwarded
+/// chain decides and an unknown address falls back to the unspecified address,
+/// which is one shared bucket rather than a forged identity.
+pub fn client_ip_opt(headers: &HeaderMap, peer: Option<SocketAddr>, trusted: &[Cidr]) -> IpAddr {
+    match peer {
+        Some(peer) => client_ip(headers, peer, trusted),
+        None => {
+            forwarded_ip(headers, trusted).unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+        }
+    }
+}
+
+/// The client the forwarding chain names, if any hop can be trusted.
+fn forwarded_ip(headers: &HeaderMap, trusted: &[Cidr]) -> Option<IpAddr> {
     if let Some(chain) = headers
         .get("x-forwarded-for")
         .and_then(|value| value.to_str().ok())
@@ -117,17 +138,13 @@ pub fn client_ip(headers: &HeaderMap, peer: SocketAddr, trusted: &[Cidr]) -> IpA
             .filter_map(|hop| IpAddr::from_str(hop.trim()).ok())
             .find(|address| !trusted.iter().any(|network| network.contains(*address)))
         {
-            return client;
+            return Some(client);
         }
     }
-    if let Some(real) = headers
+    headers
         .get("x-real-ip")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| IpAddr::from_str(value.trim()).ok())
-    {
-        return real;
-    }
-    peer.ip()
 }
 
 #[cfg(test)]

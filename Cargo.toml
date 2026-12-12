@@ -9,7 +9,7 @@ edition = "2021"
 rust-version = "1.88"
 
 [dependencies]
-axum = "0.7"
+axum = "0.8"
 tokio = { version = "1.54.1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 serde = { version = "1", features = ["derive"] }
@@ -26,7 +26,7 @@ hex = "0.4"
 sha2 = "0.10"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 zip = { version = "9", default-features = false }
-avatar-leptos = { path = "leptos-slice", default-features = false, features = ["ssr"] }
+avatar-leptos = { path = "leptos-slice", default-features = false, features = ["server"] }
 
 [dev-dependencies]
 tempfile = "3"

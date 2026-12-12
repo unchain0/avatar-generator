@@ -106,55 +106,57 @@ pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Respons
     response
 }
 
-pub async fn generate(
-    State(state): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    Json(payload): Json<GenerateRequest>,
-) -> Response {
-    let session = session_id(&headers);
+/// Why a generation request ended without avatars: the status and message the
+/// JSON body carries.
+pub struct GenerateFailure {
+    pub status: StatusCode,
+    pub message: String,
+}
 
-    let validated = match validate_generate_request(&payload, state.config.default_ttl_days) {
-        Ok(v) => v,
-        Err(err) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": err.to_string() })),
-            )
-                .into_response();
-        }
-    };
+/// One generation run: validation, quotas, the upstream fetch and the store.
+///
+/// `POST /generate` and the Leptos server function both call this, so the
+/// rules and the error messages cannot diverge between the two surfaces.
+pub async fn generate_avatars(
+    state: &AppState,
+    session: &str,
+    peer: Option<SocketAddr>,
+    headers: &HeaderMap,
+    payload: &GenerateRequest,
+) -> Result<Vec<AvatarView>, GenerateFailure> {
+    let validated =
+        validate_generate_request(payload, state.config.default_ttl_days).map_err(|err| {
+            GenerateFailure {
+                status: StatusCode::BAD_REQUEST,
+                message: err.to_string(),
+            }
+        })?;
 
     // The budget buys avatars, not requests: asking for fifty costs fifty.
-    if !state.rate.check_n(
-        &crate::proxy::client_ip(&headers, peer, &state.config.trusted_proxies).to_string(),
-        validated.count,
-    ) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(serde_json::json!({ "error": "rate limit exceeded" })),
-        )
-            .into_response();
+    let address = crate::proxy::client_ip_opt(headers, peer, &state.config.trusted_proxies);
+    if !state.rate.check_n(&address.to_string(), validated.count) {
+        return Err(GenerateFailure {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            message: "rate limit exceeded".to_owned(),
+        });
     }
 
     if let Err(e) = state.store.can_admit(validated.count as usize) {
         warn!(session = %session, requested = validated.count, "storage quota refused");
-        return (
-            StatusCode::INSUFFICIENT_STORAGE,
-            Json(serde_json::json!({ "error": e.to_string() })),
-        )
-            .into_response();
+        return Err(GenerateFailure {
+            status: StatusCode::INSUFFICIENT_STORAGE,
+            message: e.to_string(),
+        });
     }
 
     if let Err(e) = state
         .store
-        .reserve_capacity(&session, validated.count as usize)
+        .reserve_capacity(session, validated.count as usize)
     {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(serde_json::json!({ "error": e.to_string() })),
-        )
-            .into_response();
+        return Err(GenerateFailure {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            message: e.to_string(),
+        });
     }
 
     struct ReservationGuard {
@@ -170,7 +172,7 @@ pub async fn generate(
     }
 
     let mut guard = ReservationGuard {
-        session: session.clone(),
+        session: session.to_owned(),
         remaining: validated.count as usize,
         store: state.store.clone(),
     };
@@ -188,11 +190,10 @@ pub async fn generate(
             Ok(url) => url,
             Err(e) => {
                 error!("invalid ROBOHASH_BASE_URL: {e}");
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({ "error": "avatar renderer misconfigured" })),
-                )
-                    .into_response();
+                return Err(GenerateFailure {
+                    status: StatusCode::INTERNAL_SERVER_ERROR,
+                    message: "avatar renderer misconfigured".to_owned(),
+                });
             }
         };
         let client = state.client.clone();
@@ -213,23 +214,22 @@ pub async fn generate(
                     options,
                     created_at: Utc::now(),
                     expires_at,
-                    session_id: session.clone(),
+                    session_id: session.to_owned(),
                     bytes: 0,
                 };
                 let view = record.view();
                 match state.store.save(record, &bytes) {
                     Ok(()) => {
                         guard.remaining = guard.remaining.saturating_sub(1);
-                        state.store.release_reservation(&session, 1);
+                        state.store.release_reservation(session, 1);
                         results.push((index as usize, view));
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {
                         warn!(session = %session, "storage quota refused the avatar");
-                        return (
-                            StatusCode::INSUFFICIENT_STORAGE,
-                            Json(serde_json::json!({ "error": e.to_string() })),
-                        )
-                            .into_response();
+                        return Err(GenerateFailure {
+                            status: StatusCode::INSUFFICIENT_STORAGE,
+                            message: e.to_string(),
+                        });
                     }
                     Err(e) => error!("failed to persist avatar: {e}"),
                 }
@@ -245,22 +245,80 @@ pub async fn generate(
     let _guard = guard;
 
     if avatars.is_empty() {
-        return (
-            StatusCode::BAD_GATEWAY,
-            Json(serde_json::json!({ "error": "no avatars could be generated" })),
-        )
-            .into_response();
+        return Err(GenerateFailure {
+            status: StatusCode::BAD_GATEWAY,
+            message: "no avatars could be generated".to_owned(),
+        });
     }
 
-    let mut response = Json(GenerateResponse {
-        count: avatars.len(),
-        avatars,
-    })
-    .into_response();
-    response
-        .headers_mut()
-        .insert(SET_COOKIE, session_cookie(&session));
-    response
+    Ok(avatars)
+}
+
+pub async fn generate(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(payload): Json<GenerateRequest>,
+) -> Response {
+    let session = session_id(&headers);
+    match generate_avatars(&state, &session, Some(peer), &headers, &payload).await {
+        Ok(avatars) => {
+            let mut response = Json(GenerateResponse {
+                count: avatars.len(),
+                avatars,
+            })
+            .into_response();
+            response
+                .headers_mut()
+                .insert(SET_COOKIE, session_cookie(&session));
+            response
+        }
+        Err(failure) => (
+            failure.status,
+            Json(serde_json::json!({ "error": failure.message })),
+        )
+            .into_response(),
+    }
+}
+
+/// The application's generation core behind the slice's trait.
+///
+/// The server function only resolves this through the request context: the
+/// store, the upstream client and the quotas stay here, in one implementation.
+#[derive(Clone)]
+pub struct AppAvatarGenerator {
+    pub state: AppState,
+}
+
+impl avatar_leptos::AvatarGenerator for AppAvatarGenerator {
+    fn generate(
+        &self,
+        request: avatar_leptos::GenerateRequest,
+        parts: axum::http::request::Parts,
+    ) -> avatar_leptos::generate::GenerateFuture {
+        let state = self.state.clone();
+        Box::pin(async move {
+            let session = session_id(&parts.headers);
+            let peer = parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ConnectInfo(peer)| *peer);
+            let payload = GenerateRequest {
+                count: request.count,
+                seed: request.seed,
+                set: request.set,
+                background: request.background,
+                size: request.size,
+                ttl_days: request.ttl_days,
+            };
+            generate_avatars(&state, &session, peer, &parts.headers, &payload)
+                .await
+                .map_err(|failure| avatar_leptos::GenerateFailure {
+                    status: failure.status.as_u16(),
+                    message: failure.message,
+                })
+        })
+    }
 }
 
 const PREVIEW_SEED: &str = "avatar-preview";

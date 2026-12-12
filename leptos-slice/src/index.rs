@@ -39,6 +39,7 @@ pub fn IndexPage(
     default_ttl: i64,
     max_ttl: i64,
     avatars: Vec<AvatarView>,
+    body_html: String,
 ) -> impl IntoView {
     let props = IndexProps {
         lang: lang.clone(),
@@ -48,13 +49,7 @@ pub fn IndexPage(
         avatars,
     };
     let props_json = serde_json::to_string(&props).expect("index props serialize");
-    let IndexProps {
-        lang,
-        texts,
-        default_ttl,
-        max_ttl,
-        avatars,
-    } = props;
+    let IndexProps { lang, texts, .. } = props;
 
     view! {
         <html lang=lang.clone()>
@@ -68,6 +63,8 @@ pub fn IndexPage(
                 <meta name="theme-color" content="#f6f6f4"/>
                 <link rel="stylesheet" href="/static/style.css"/>
                 <meta name="avatar-props" content=props_json/>
+                <script src="/static/app.js" defer></script>
+                <script type="module" src="/static/hydrate.js"></script>
             </head>
             <body
                 data-confirm-delete=texts.confirm_delete
@@ -83,16 +80,8 @@ pub fn IndexPage(
                 data-msg-rate-limited=texts.msg_rate_limited
                 data-msg-archive-ready=texts.msg_archive_ready
                 data-msg-preview-unavailable=texts.preview_unavailable
-            >
-                <IndexBody
-                    lang=lang.clone()
-                    texts=texts
-                    default_ttl=default_ttl
-                    max_ttl=max_ttl
-                    avatars=avatars
-                />
-                <script src="/static/app.js" defer></script>
-            </body>
+                inner_html=body_html
+            ></body>
         </html>
     }
 }
@@ -120,6 +109,7 @@ pub fn IndexBody(
                     <span>{texts.app_title}</span>
                 </a>
                 <nav class="lang" aria-label="Language">
+                    <span data-lang-switch="" style="display: contents">
                     <button
                         type="button"
                         data-lang="pt-br"
@@ -137,6 +127,7 @@ pub fn IndexBody(
                     >
                         "EN"
                     </button>
+                    </span>
                 </nav>
             </header>
         }
@@ -148,6 +139,7 @@ pub fn IndexBody(
                     <span>{texts.app_title}</span>
                 </a>
                 <nav class="lang" aria-label="Idioma">
+                    <span data-lang-switch="" style="display: contents">
                     <button
                         type="button"
                         data-lang="pt-br"
@@ -165,6 +157,7 @@ pub fn IndexBody(
                     >
                         "EN"
                     </button>
+                    </span>
                 </nav>
             </header>
         }
@@ -549,6 +542,59 @@ pub fn IndexBody(
     }
 }
 
+/// The two language buttons, hydrated in place inside the server-rendered nav.
+#[component]
+pub fn LangSwitch(lang: String) -> impl IntoView {
+    let english = lang == "en";
+    view! {
+        <span data-lang-switch="" style="display: contents">
+        <button
+            type="button"
+            data-lang="pt-br"
+            aria-label="Português (PT)"
+            aria-pressed=(!english).to_string()
+            class=if english { "" } else { "on" }
+            on:click=move |_| switch_language("pt-br")
+        >
+            "PT"
+        </button>
+        <button
+            type="button"
+            data-lang="en"
+            aria-label="English (EN)"
+            aria-pressed=english.to_string()
+            class=if english { "on" } else { "" }
+            on:click=move |_| switch_language("en")
+        >
+            "EN"
+        </button>
+        </span>
+    }
+}
+
+/// Persists the chosen language and asks the server to render the page again,
+/// matching the cookie the server reads on the next request.
+pub(crate) fn switch_language(code: &str) {
+    #[cfg(feature = "hydrate")]
+    {
+        use wasm_bindgen::JsCast;
+
+        if let Some(window) = web_sys::window() {
+            if let Some(document) = window
+                .document()
+                .and_then(|document| document.dyn_into::<web_sys::HtmlDocument>().ok())
+            {
+                let _ = document.set_cookie(&format!(
+                    "lang={code}; Path=/; Max-Age=31536000; SameSite=Lax"
+                ));
+            }
+            let _ = window.location().reload();
+        }
+    }
+    #[cfg(not(feature = "hydrate"))]
+    let _ = code;
+}
+
 /// Renders the complete document for `GET /`.
 #[cfg(feature = "ssr")]
 pub fn index_html(props: IndexProps) -> String {
@@ -559,6 +605,16 @@ pub fn index_html(props: IndexProps) -> String {
         max_ttl,
         avatars,
     } = props;
+    let body_html = view! {
+        <IndexBody
+            lang=lang.clone()
+            texts=texts
+            default_ttl=default_ttl
+            max_ttl=max_ttl
+            avatars=avatars.clone()
+        />
+    }
+    .to_html_branching();
     let page = view! {
         <IndexPage
             lang=lang
@@ -566,6 +622,7 @@ pub fn index_html(props: IndexProps) -> String {
             default_ttl=default_ttl
             max_ttl=max_ttl
             avatars=avatars
+            body_html=body_html
         />
     };
     format!("<!DOCTYPE html>{}", page.to_html())

@@ -307,10 +307,4 @@
         const button = event.target.closest("[data-delete]");
         if (button) removeAvatar(button);
     });
-    document.querySelectorAll("[data-lang]").forEach(function (button) {
-        button.addEventListener("click", function () {
-            document.cookie = "lang=" + button.dataset.lang + "; Path=/; Max-Age=31536000";
-            window.location.reload();
-        });
-    });
 })();

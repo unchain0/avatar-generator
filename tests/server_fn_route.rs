@@ -7,7 +7,7 @@ use axum::{
     Router,
 };
 use http_body_util::BodyExt;
-use std::{path::PathBuf, sync::Arc};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 use tempfile::TempDir;
 use tower::ServiceExt;
 use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
@@ -87,6 +87,29 @@ async fn generate(router: &Router, cookie: &str, payload: &str) -> (StatusCode, 
     (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// The same request, carrying the connection peer the transport reports.
+async fn generate_from(
+    router: &Router,
+    cookie: &str,
+    peer: SocketAddr,
+    payload: &str,
+) -> (StatusCode, String) {
+    let body = format!(r#"{{"request":{payload}}}"#);
+    let mut request = Request::builder()
+        .method("POST")
+        .uri("/__leptos/api/generate")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "*/*")
+        .header(header::COOKIE, cookie)
+        .body(Body::from(body))
+        .expect("request");
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(peer));
+    let (status, _, bytes) = send(router, request).await;
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
 #[tokio::test]
 async fn the_server_function_stores_the_avatars_for_the_session() {
     let server = MockServer::start().await;
@@ -126,6 +149,26 @@ async fn the_server_function_stores_the_avatars_for_the_session() {
         html.contains(&format!("/avatar/{}", avatars[1].id)),
         "{html}"
     );
+}
+
+#[tokio::test]
+async fn the_server_function_charges_the_connection_peer_the_transport_reports() {
+    let server = MockServer::start().await;
+    let dir = TempDir::new().unwrap();
+    let router = router(&server, &dir, 100).await;
+    let cookie = session(&router).await;
+    let peer = SocketAddr::from(([203, 0, 113, 9], 51234));
+
+    let (status, body) = generate_from(
+        &router,
+        &cookie,
+        peer,
+        r#"{"count":1,"seed":"peer","set":"set1","background":"none","size":100,"ttl_days":1}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let avatars: Vec<avatar_leptos::AvatarView> = serde_json::from_str(&body).expect("avatar list");
+    assert_eq!(avatars.len(), 1);
 }
 
 #[tokio::test]

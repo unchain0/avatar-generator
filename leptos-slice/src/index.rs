@@ -92,7 +92,6 @@ pub fn IndexPage(
                     avatars=avatars
                 />
                 <script src="/static/app.js" defer></script>
-                <script type="module" src="/static/hydrate.js"></script>
             </body>
         </html>
     }

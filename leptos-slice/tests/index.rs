@@ -41,10 +41,6 @@ fn index_renders_the_pt_and_en_documents_with_gallery_and_empty_state() {
     );
     assert!(pt.contains("name=\"avatar-props\""), "{pt}");
     assert!(pt.contains("src=\"/static/app.js\" defer"), "{pt}");
-    assert!(
-        pt.contains("type=\"module\" src=\"/static/hydrate.js\""),
-        "{pt}"
-    );
 
     let en = index_html(props(Lang::En, vec![avatar()]));
     assert!(en.contains("<html lang=\"en\">"), "{en}");

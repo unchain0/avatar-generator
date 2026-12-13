@@ -86,6 +86,29 @@ pub fn IndexPage(
     }
 }
 
+/// The check mark on a pressed tile: a second cue, so selection is never
+/// colour alone. Decorative, so it stays out of the button's accessible name.
+fn tick_mark() -> impl IntoView {
+    view! {
+        <svg
+            class="tick"
+            aria-hidden="true"
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+        >
+            <path
+                d="M3 8.5l3.2 3.2L13 5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+            ></path>
+        </svg>
+    }
+}
+
 /// The body content, reused by hydration so the client walks exactly the
 /// nodes the server rendered (the trailing scripts stay outside the tree).
 #[component]
@@ -166,8 +189,8 @@ pub fn IndexBody(
     let count_field = match lang.as_str() {
         "en" => view! {
             <div class="field">
-                <label for="count">{texts.count_label}</label>
-                <p class="hint" id="count-hint">"1 to 50"</p>
+                <label for="count">{texts.count_label}" (1–50)"</label>
+                <p class="sr" id="count-hint">"1 to 50"</p>
                 <input
                     type="number"
                     id="count"
@@ -183,8 +206,8 @@ pub fn IndexBody(
         .into_any(),
         _ => view! {
             <div class="field">
-                <label for="count">{texts.count_label}</label>
-                <p class="hint" id="count-hint">"1 a 50"</p>
+                <label for="count">{texts.count_label}" (1–50)"</label>
+                <p class="sr" id="count-hint">"1 a 50"</p>
                 <input
                     type="number"
                     id="count"
@@ -203,7 +226,7 @@ pub fn IndexBody(
         "en" => view! {
             <div class="field">
                 <label for="ttl_days">{texts.ttl_label}</label>
-                <p class="hint" id="ttl-hint">"1 to 7 days"</p>
+                <p class="sr" id="ttl-hint">"1 to 7 days"</p>
                 <input
                     type="number"
                     id="ttl_days"
@@ -219,7 +242,7 @@ pub fn IndexBody(
         _ => view! {
             <div class="field">
                 <label for="ttl_days">{texts.ttl_label}</label>
-                <p class="hint" id="ttl-hint">"1 a 7 dias"</p>
+                <p class="sr" id="ttl-hint">"1 a 7 dias"</p>
                 <input
                     type="number"
                     id="ttl_days"
@@ -315,13 +338,14 @@ pub fn IndexBody(
                                 aria-label="Set 1"
                             >
                                 <img
-                                    src="/preview?set=set1&background=bg1&size=120"
+                                    src="/preview?set=set1&background=bg1&size=168"
                                     alt=""
                                     width="56"
                                     height="56"
                                     fetchpriority="high"
                                 />
                                 <span>"Set 1"</span>
+                                {tick_mark()}
                             </button>
                             <button
                                 type="button"
@@ -331,12 +355,13 @@ pub fn IndexBody(
                                 aria-label="Set 2"
                             >
                                 <img
-                                    src="/preview?set=set2&background=bg1&size=120"
+                                    src="/preview?set=set2&background=bg1&size=168"
                                     alt=""
                                     width="56"
                                     height="56"
                                 />
                                 <span>"Set 2"</span>
+                                {tick_mark()}
                             </button>
                             <button
                                 type="button"
@@ -346,12 +371,13 @@ pub fn IndexBody(
                                 aria-label="Set 3"
                             >
                                 <img
-                                    src="/preview?set=set3&background=bg1&size=120"
+                                    src="/preview?set=set3&background=bg1&size=168"
                                     alt=""
                                     width="56"
                                     height="56"
                                 />
                                 <span>"Set 3"</span>
+                                {tick_mark()}
                             </button>
                             <button
                                 type="button"
@@ -361,12 +387,13 @@ pub fn IndexBody(
                                 aria-label="Set 4"
                             >
                                 <img
-                                    src="/preview?set=set4&background=bg1&size=120"
+                                    src="/preview?set=set4&background=bg1&size=168"
                                     alt=""
                                     width="56"
                                     height="56"
                                 />
                                 <span>"Set 4"</span>
+                                {tick_mark()}
                             </button>
                             <button
                                 type="button"
@@ -376,12 +403,13 @@ pub fn IndexBody(
                                 aria-label="Set 5"
                             >
                                 <img
-                                    src="/preview?set=set5&background=bg1&size=120"
+                                    src="/preview?set=set5&background=bg1&size=168"
                                     alt=""
                                     width="56"
                                     height="56"
                                 />
                                 <span>"Set 5"</span>
+                                {tick_mark()}
                             </button>
                         </div>
                     </fieldset>
@@ -397,12 +425,13 @@ pub fn IndexBody(
                                 aria-label="BG 1"
                             >
                                 <img
-                                    src="/preview?set=set1&background=bg1&size=120"
+                                    src="/preview?set=set1&background=bg1&size=168"
                                     alt=""
                                     width="56"
                                     height="56"
                                 />
                                 <span>"BG 1"</span>
+                                {tick_mark()}
                             </button>
                             <button
                                 type="button"
@@ -412,12 +441,13 @@ pub fn IndexBody(
                                 aria-label="BG 2"
                             >
                                 <img
-                                    src="/preview?set=set1&background=bg2&size=120"
+                                    src="/preview?set=set1&background=bg2&size=168"
                                     alt=""
                                     width="56"
                                     height="56"
                                 />
                                 <span>"BG 2"</span>
+                                {tick_mark()}
                             </button>
                             <button
                                 type="button"
@@ -427,12 +457,13 @@ pub fn IndexBody(
                                 aria-label=texts.bg_none
                             >
                                 <img
-                                    src="/preview?set=set1&background=none&size=120"
+                                    src="/preview?set=set1&background=none&size=168"
                                     alt=""
                                     width="56"
                                     height="56"
                                 />
                                 <span>{texts.bg_none}</span>
+                                {tick_mark()}
                             </button>
                         </div>
                     </fieldset>
@@ -448,6 +479,7 @@ pub fn IndexBody(
                                 placeholder=texts.seed_placeholder
                                 autocomplete="off"
                             />
+                            <p class="note">{texts.seed_note}</p>
                         </div>
                         {count_field}
                         <div class="field">
@@ -474,7 +506,6 @@ pub fn IndexBody(
                         <button type="submit" id="generateBtn" class="primary">
                             {texts.generate_btn}
                         </button>
-                        <span>{texts.seed_note}</span>
                     </div>
                 </form>
 
@@ -483,16 +514,17 @@ pub fn IndexBody(
                         <span>{texts.preview_label}</span>
                         <span>
                             <span class="sr">{texts.size_label}" "</span>
-                            <span id="previewSize">"50 × 50"</span>
+                            <span id="previewSize">"50 × 50 px"</span>
                         </span>
                     </div>
                     <div class="stage-art" id="stageArt" aria-busy="true">
                         <img
                             id="currentPreview"
-                            src="/preview?set=set1&background=bg1&size=300"
+                            src="/preview?set=set1&background=bg1&size=848"
                             alt=texts.avatar_alt
-                            width="300"
-                            height="300"
+                            width="848"
+                            height="848"
+                            sizes="(min-width: 861px) 424px, 100vw"
                             fetchpriority="high"
                         />
                         <div class="fallback">

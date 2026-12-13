@@ -422,6 +422,8 @@ pub enum AppError {
     SessionFull,
     #[error("batch needs {needed} subrequests but the invocation budget is {limit}")]
     BudgetExceeded { needed: u32, limit: u32 },
+    #[error("archive holds {cap} avatars at most in one invocation")]
+    ArchiveOverCap { cap: u32 },
     #[error("archive too large")]
     ArchiveTooLarge,
     #[error("no avatars in this session")]
@@ -445,7 +447,7 @@ impl AppError {
         match self {
             AppError::Validation(_) | AppError::InvalidBody | AppError::SessionFull => 400,
             AppError::RateLimited | AppError::ArchiveRateLimited => 429,
-            AppError::BudgetExceeded { .. } => 503,
+            AppError::BudgetExceeded { .. } | AppError::ArchiveOverCap { .. } => 503,
             AppError::ArchiveTooLarge => 413,
             AppError::ArchiveEmpty | AppError::NotFound => 404,
             AppError::UpstreamFailed | AppError::Misconfigured | AppError::PreviewUnavailable => {
@@ -464,10 +466,33 @@ impl AppError {
     }
 
     /// The JSON body is `{"error": "<message>"}` on every route that answers
-    /// JSON; the archive routes keep the same shape.
-    pub fn json_body(&self) -> String {
-        serde_json::json!({ "error": self.to_string() }).to_string()
+    /// JSON. An error the page has to tell apart from every other failure also
+    /// carries a stable `code` and the numbers behind it, so the client never
+    /// matches on message text.
+    pub fn json_value(&self) -> serde_json::Value {
+        match self {
+            AppError::ArchiveOverCap { cap } => serde_json::json!({
+                "error": self.to_string(),
+                "code": "archive_over_cap",
+                "cap": cap,
+            }),
+            other => serde_json::json!({ "error": other.to_string() }),
+        }
     }
+
+    pub fn json_body(&self) -> String {
+        self.json_value().to_string()
+    }
+}
+
+/// The archive stream pays one subrequest per stored PNG, so one invocation
+/// can carry at most `budget` entries. Refused before the first R2 read, with
+/// the cap the page needs to explain the limit.
+pub fn archive_admission(count: usize, budget: u32) -> Result<(), AppError> {
+    if count > budget as usize {
+        return Err(AppError::ArchiveOverCap { cap: budget });
+    }
+    Ok(())
 }
 
 pub fn avatar_url(
@@ -761,6 +786,24 @@ mod tests {
         assert!(AppError::Validation("bad".into())
             .json_body()
             .contains("\"error\":\"bad\""));
+    }
+
+    #[test]
+    fn archive_over_cap_is_a_typed_503_with_the_cap() {
+        let error = AppError::ArchiveOverCap { cap: 50 };
+        assert_eq!(error.status(), 503);
+        let body = error.json_value();
+        assert_eq!(body["code"], "archive_over_cap");
+        assert_eq!(body["cap"], 50);
+    }
+
+    #[test]
+    fn archive_admission_refuses_the_entry_above_the_budget() {
+        assert_eq!(archive_admission(50, 50), Ok(()));
+        assert_eq!(
+            archive_admission(51, 50),
+            Err(AppError::ArchiveOverCap { cap: 50 })
+        );
     }
 
     #[test]

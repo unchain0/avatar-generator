@@ -8,11 +8,12 @@
 
 use crate::budget::{parse_concurrency, parse_limit, SubrequestBudget};
 use crate::contract::{
-    avatar_key, avatar_url, cookie_value, derive_seed, is_png, random_base_seed, session_cookie,
-    session_prefix, valid_session, validate_generate_request, validate_preview_size, AppError,
-    AvatarOptions, AvatarRecord, AvatarView, Background, GenerateRequest, GenerateResponse,
-    PreviewQueryError, RoboSet, SessionIndex, DEFAULT_TTL_DAYS, MAX_ARCHIVE_BYTES,
-    MAX_AVATAR_BYTES, MAX_TTL_DAYS, META_EXPIRES_AT, PREVIEW_DEFAULT_SIZE, PREVIEW_SEED,
+    archive_admission, avatar_key, avatar_url, cookie_value, derive_seed, is_png, random_base_seed,
+    session_cookie, session_prefix, valid_session, validate_generate_request,
+    validate_preview_size, AppError, AvatarOptions, AvatarRecord, AvatarView, Background,
+    GenerateRequest, GenerateResponse, PreviewQueryError, RoboSet, SessionIndex, DEFAULT_TTL_DAYS,
+    MAX_ARCHIVE_BYTES, MAX_AVATAR_BYTES, MAX_TTL_DAYS, META_EXPIRES_AT, PREVIEW_DEFAULT_SIZE,
+    PREVIEW_SEED,
 };
 use crate::html::{render_page, PageModel};
 use crate::texts::Lang;
@@ -603,6 +604,10 @@ async fn download_all(req: Request, ctx: RouteContext<()>) -> Result<Response> {
         Err(error) => return failure(&error),
     }
 
+    if let Err(error) = archive_admission(live.len(), site.max_subrequests()) {
+        return failure(&error);
+    }
+
     let total: u64 = live.iter().map(|record| record.bytes).sum();
     if total > MAX_ARCHIVE_BYTES {
         return failure(&AppError::ArchiveTooLarge);
@@ -758,8 +763,7 @@ fn client_ip(headers: &Headers) -> String {
 }
 
 fn failure(error: &AppError) -> Result<Response> {
-    let mut response =
-        Response::from_json(&json!({ "error": error.to_string() }))?.with_status(error.status());
+    let mut response = Response::from_json(&error.json_value())?.with_status(error.status());
     if matches!(error, AppError::StorageUnavailable) {
         response.headers_mut().set("Retry-After", "1")?;
     }

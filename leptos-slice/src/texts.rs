@@ -80,6 +80,7 @@ pub struct Texts {
     pub msg_archive_empty: &'static str,
     pub msg_rate_limited: &'static str,
     pub msg_archive_ready: &'static str,
+    pub msg_archive_over_cap: &'static str,
 }
 
 pub static EN: Texts = Texts {
@@ -127,6 +128,8 @@ pub static EN: Texts = Texts {
     msg_archive_empty: "There are no avatars to download.",
     msg_rate_limited: "Too many requests. Try again in a minute.",
     msg_archive_ready: "ZIP downloaded.",
+    msg_archive_over_cap:
+        "A ZIP holds up to {cap} avatars on the Free plan. Delete a few or download them one by one.",
 };
 
 pub static PT_BR: Texts = Texts {
@@ -173,4 +176,6 @@ pub static PT_BR: Texts = Texts {
     msg_archive_empty: "Não há avatares para baixar.",
     msg_rate_limited: "Muitos pedidos. Tente de novo em um minuto.",
     msg_archive_ready: "ZIP baixado.",
+    msg_archive_over_cap:
+        "O ZIP comporta até {cap} avatares no plano Free. Exclua alguns ou baixe um por um.",
 };

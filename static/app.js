@@ -230,6 +230,26 @@
         }
     }
 
+    // A known limit travels as a typed body, so the page names the cap and the
+    // way out instead of the generic error: retrying cannot shrink a session.
+    async function archiveError(response) {
+        if (response.status === 404) return body.dataset.msgArchiveEmpty;
+        if (response.status === 429) return body.dataset.msgRateLimited;
+        const template = body.dataset.msgArchiveOverCap;
+        if (response.status === 503 && template) {
+            let payload = null;
+            try {
+                payload = await response.json();
+            } catch {
+                payload = null;
+            }
+            if (payload && payload.code === "archive_over_cap") {
+                return template.replace("{cap}", String(payload.cap));
+            }
+        }
+        return body.dataset.msgError;
+    }
+
     // Keeping the page: a plain navigation to /download-all would replace the
     // UI with the bare 404 text when the session is empty.
     async function downloadArchive() {
@@ -237,13 +257,7 @@
         try {
             const response = await fetch("/download-all");
             if (!response.ok) {
-                const message =
-                    response.status === 404
-                        ? body.dataset.msgArchiveEmpty
-                        : response.status === 429
-                          ? body.dataset.msgRateLimited
-                          : body.dataset.msgError;
-                throw new Error(message);
+                throw new Error(await archiveError(response));
             }
             const blob = await response.blob();
             const href = URL.createObjectURL(blob);

@@ -79,6 +79,7 @@ pub fn IndexPage(
                 data-msg-archive-empty=texts.msg_archive_empty
                 data-msg-rate-limited=texts.msg_rate_limited
                 data-msg-archive-ready=texts.msg_archive_ready
+                data-msg-archive-over-cap=texts.msg_archive_over_cap
                 data-msg-preview-unavailable=texts.preview_unavailable
                 inner_html=body_html
             ></body>

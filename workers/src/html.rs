@@ -77,6 +77,7 @@ pub fn render_page(model: &PageModel) -> String {
         ("data-msg-archive-empty", texts.msg_archive_empty),
         ("data-msg-rate-limited", texts.msg_rate_limited),
         ("data-msg-archive-ready", texts.msg_archive_ready),
+        ("data-msg-archive-over-cap", texts.msg_archive_over_cap),
         ("data-msg-preview-unavailable", texts.preview_unavailable),
     ] {
         html.push(' ');
@@ -460,6 +461,7 @@ mod tests {
             "data-msg-archive-empty",
             "data-msg-rate-limited",
             "data-msg-archive-ready",
+            "data-msg-archive-over-cap",
             "data-msg-preview-unavailable",
         ] {
             assert!(html.contains(attr), "missing {attr}");

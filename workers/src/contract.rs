@@ -369,6 +369,8 @@ pub enum AppError {
     NotFound,
     #[error("storage failure")]
     Storage,
+    #[error("storage temporarily unavailable")]
+    StorageUnavailable,
 }
 
 impl AppError {
@@ -390,6 +392,7 @@ impl AppError {
                 }
             }
             AppError::Storage => 500,
+            AppError::StorageUnavailable => 503,
         }
     }
 
@@ -687,6 +690,7 @@ mod tests {
         assert_eq!(AppError::UpstreamFailed.status(), 502);
         assert_eq!(AppError::Misconfigured.status(), 500);
         assert_eq!(AppError::Storage.status(), 500);
+        assert_eq!(AppError::StorageUnavailable.status(), 503);
         assert!(AppError::Validation("bad".into())
             .json_body()
             .contains("\"error\":\"bad\""));

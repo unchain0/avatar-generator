@@ -56,6 +56,9 @@ Deploy: `npx wrangler deploy` (or `npm run deploy`). Local development:
 - The ZIP never materialises: chunks come from R2 and the central directory is
   written last. Peak memory is one chunk.
 - The gallery reads one KV key per session (≤100 records), never a global index.
+- A failed index write retries after 50, 150 and 400 ms. After four attempts
+  the route answers `503` with `Retry-After: 1` and logs the error, so a burst
+  on one session never surfaces as a bare `500`.
 
 ## Validation
 

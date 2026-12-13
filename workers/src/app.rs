@@ -14,6 +14,7 @@ use crate::contract::{
     MAX_TTL_DAYS, PREVIEW_DEFAULT_SIZE, PREVIEW_SEED,
 };
 use crate::html::{render_page, PageModel};
+use crate::retry::{self, Next};
 use crate::texts::Lang;
 use crate::waves::waves;
 use crate::zipstream::{zip_stream, BlobSource, ChunkStream, ZipEntry, ZipError};
@@ -138,12 +139,37 @@ impl Site {
     ) -> std::result::Result<(), AppError> {
         let kv = self.kv()?;
         let body = serde_json::to_string(index).map_err(|_| AppError::Storage)?;
-        kv.put(&session_key(session), body)
-            .map_err(|_| AppError::Storage)?
-            .expiration_ttl((MAX_TTL_DAYS as u64 + 1) * 24 * 60 * 60)
-            .execute()
-            .await
-            .map_err(|_| AppError::Storage)
+        let ttl = (MAX_TTL_DAYS as u64 + 1) * 24 * 60 * 60;
+        let mut retries = 0;
+        loop {
+            let put = kv
+                .put(&session_key(session), body.as_str())
+                .map_err(|error| {
+                    console_error!("session index put rejected: {error}");
+                    AppError::Storage
+                })?;
+            match put.expiration_ttl(ttl).execute().await {
+                Ok(()) => return Ok(()),
+                Err(error) => match retry::next_after_failure(retries) {
+                    Next::Retry(delay) => {
+                        console_warn!(
+                            "session index write failed (retry {} in {} ms): {error}",
+                            retries + 1,
+                            delay.as_millis()
+                        );
+                        Delay::from(delay).await;
+                        retries += 1;
+                    }
+                    Next::GiveUp => {
+                        console_error!(
+                            "session index write failed after {} attempts: {error}",
+                            retries + 1
+                        );
+                        return Err(AppError::StorageUnavailable);
+                    }
+                },
+            }
+        }
     }
 
     async fn fetch_png(
@@ -749,8 +775,12 @@ fn client_ip(headers: &Headers) -> String {
 }
 
 fn failure(error: &AppError) -> Result<Response> {
-    Response::from_json(&json!({ "error": error.to_string() }))
-        .map(|response| response.with_status(error.status()))
+    let mut response =
+        Response::from_json(&json!({ "error": error.to_string() }))?.with_status(error.status());
+    if matches!(error, AppError::StorageUnavailable) {
+        response.headers_mut().set("Retry-After", "1")?;
+    }
+    Ok(response)
 }
 
 fn not_found() -> Result<Response> {

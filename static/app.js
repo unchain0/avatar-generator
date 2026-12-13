@@ -138,8 +138,8 @@
             tile.setAttribute("aria-pressed", String(tile.dataset.background === selectedBackground));
         });
 
-        currentPreview.src = previewPath(selectedSet, selectedBackground, 300);
-        previewSize.textContent = valueOf("size") + " × " + valueOf("size");
+        currentPreview.src = previewPath(selectedSet, selectedBackground, 848);
+        previewSize.textContent = valueOf("size") + " × " + valueOf("size") + " px";
         stageArt.setAttribute("aria-busy", "true");
     }
 

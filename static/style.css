@@ -10,7 +10,9 @@
     --accent-dark: #17479c;
     --danger: #8f3418;
     --danger-soft: #fbeae2;
-    --radius: 10px;
+    --radius: 12px;
+    --r-control: 8px;
+    --r-thumb: 6px;
 }
 
 * {
@@ -137,7 +139,7 @@ p {
 }
 
 .head {
-    margin-bottom: 18px;
+    margin-bottom: 24px;
 }
 
 h1 {
@@ -148,24 +150,24 @@ h1 {
 }
 
 .head p {
-    max-width: 70ch;
-    margin-top: 4px;
+    max-width: 46ch;
+    margin-top: 6px;
     color: var(--muted);
-    font-size: 13px;
+    font-size: 14px;
 }
 
 .workspace {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 340px;
-    gap: 20px;
+    grid-template-columns: minmax(0, 660px) minmax(0, 1fr);
+    gap: 24px;
     align-items: start;
 }
 
 .panel {
     display: flex;
     flex-direction: column;
-    gap: 18px;
-    padding: 18px;
+    gap: 24px;
+    padding: 24px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--surface);
@@ -180,26 +182,30 @@ h1 {
 
 .pick legend {
     padding: 0 0 8px;
-    font-size: 12px;
+    color: var(--muted);
+    font-size: 11px;
     font-weight: 650;
-    letter-spacing: 0.01em;
-    color: var(--ink);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
 }
 
 .tiles {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
 }
 
 .tile {
-    display: inline-flex;
+    position: relative;
+    display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 9px;
-    min-height: 52px;
-    padding: 6px 12px 6px 6px;
+    justify-content: center;
+    gap: 6px;
+    min-height: 0;
+    padding: 8px;
     border: 1px solid var(--line);
-    border-radius: 9px;
+    border-radius: var(--r-control);
     background: var(--surface);
     font-size: 12px;
     font-weight: 600;
@@ -207,9 +213,9 @@ h1 {
 }
 
 .tile img {
-    width: 40px;
-    height: 40px;
-    border-radius: 6px;
+    width: 56px;
+    height: 56px;
+    border-radius: var(--r-thumb);
     object-fit: contain;
     background-color: #ececea;
     background-image: linear-gradient(45deg, #e0e0dc 25%, transparent 25%),
@@ -218,6 +224,31 @@ h1 {
         linear-gradient(-45deg, transparent 75%, #e0e0dc 75%);
     background-size: 10px 10px;
     background-position: 0 0, 0 5px, 5px -5px, -5px 0;
+}
+
+.tile span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tick {
+    display: none;
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 14px;
+    height: 14px;
+    color: var(--accent);
+}
+
+.tile[aria-pressed="true"] .tick {
+    display: block;
+}
+
+.tile[aria-pressed="true"] span {
+    font-weight: 700;
 }
 
 .tile:hover {
@@ -244,17 +275,15 @@ h1 {
 
 .fields {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-    padding-top: 16px;
-    border-top: 1px solid var(--line);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
 }
 
 .field {
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
 }
 
 .field label {
@@ -263,22 +292,21 @@ h1 {
     font-weight: 600;
 }
 
-.hint {
+.note {
     margin: 0;
     color: var(--muted);
     font-size: 11px;
-    min-height: 16px;
 }
 
 input,
 select {
     width: 100%;
-    min-height: 38px;
-    padding: 7px 10px;
+    min-height: 40px;
+    padding: 8px 10px;
     border: 1px solid var(--line-strong);
-    border-radius: 8px;
+    border-radius: var(--r-control);
     background: var(--surface);
-    font-size: 13px;
+    font-size: 14px;
 }
 
 input::placeholder {
@@ -305,24 +333,19 @@ input[type="hidden"] {
 
 .submit {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-}
-
-.submit span {
-    color: var(--muted);
-    font-size: 12px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
 }
 
 .primary {
-    min-height: 40px;
-    padding: 9px 18px;
+    min-height: 44px;
+    padding: 11px 22px;
     border: 1px solid var(--accent);
-    border-radius: 8px;
+    border-radius: var(--r-control);
     background: var(--accent);
     color: #fff;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 650;
 }
 
@@ -341,8 +364,11 @@ input[type="hidden"] {
 
 .stage {
     position: sticky;
-    top: 16px;
-    padding: 12px;
+    top: 24px;
+    width: 100%;
+    max-width: 456px;
+    justify-self: end;
+    padding: 16px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--surface);
@@ -352,11 +378,11 @@ input[type="hidden"] {
     display: flex;
     justify-content: space-between;
     gap: 10px;
-    padding: 0 2px 10px;
+    padding: 0 2px 12px;
     color: var(--muted);
     font-size: 11px;
     font-weight: 650;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
 }
 
@@ -432,7 +458,7 @@ input[type="hidden"] {
 }
 
 .collection {
-    margin-top: 28px;
+    margin-top: 40px;
 }
 
 .collection-head {
@@ -440,14 +466,14 @@ input[type="hidden"] {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding-bottom: 10px;
+    padding-bottom: 12px;
     border-bottom: 1px solid var(--line);
 }
 
 h2 {
-    font-size: 15px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
 }
 
 .act {
@@ -490,7 +516,7 @@ h2 {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
     gap: 12px;
-    padding-top: 14px;
+    padding-top: 16px;
 }
 
 .card {
@@ -571,17 +597,17 @@ h2 {
 
 .empty {
     grid-column: 1 / -1;
-    padding: 32px 16px;
-    border: 1px dashed var(--line-strong);
+    padding: 20px 16px;
+    border: 1px dashed var(--line);
     border-radius: 9px;
     color: var(--muted);
     text-align: center;
 }
 
 .empty h3 {
-    color: var(--ink);
-    font-size: 14px;
-    font-weight: 650;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
 }
 
 .empty p {
@@ -613,11 +639,11 @@ h2 {
         position: static;
         order: -1;
         width: 100%;
-        max-width: 320px;
+        max-width: 360px;
     }
 
-    .fields {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+    .tiles {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 }
 
@@ -631,22 +657,36 @@ h2 {
     }
 
     .panel {
-        padding: 14px;
+        gap: 20px;
+        padding: 16px;
     }
 
-    .tile {
-        flex: 1 1 44%;
-        justify-content: flex-start;
-    }
-
-    .tile img {
-        width: 32px;
-        height: 32px;
+    .stage {
+        max-width: none;
+        padding: 12px;
     }
 
     .fields {
         grid-template-columns: minmax(0, 1fr);
-        gap: 10px;
+        gap: 12px;
+    }
+
+    input,
+    select {
+        font-size: 16px;
+    }
+
+    .primary {
+        width: 100%;
+    }
+
+    .brand span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
     }
 
     .collection-head {
@@ -665,6 +705,12 @@ h2 {
 
     .grid {
         grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+    }
+}
+
+@media (max-width: 400px) {
+    .tiles {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 

@@ -27,7 +27,7 @@ Rust Worker (`workers-rs`) for the same HTTP contract as the Axum deployment:
 | `ARCHIVE_RATE_LIMITER` | Rate Limiting | 10/min per IP on `/download-all` |
 | `MAX_SUBREQUESTS` | var | committed as `50` for the Free account; set `10000` on Paid |
 | `MAX_UPSTREAM_CONCURRENCY` | var | may lower the hard ceiling of 6 |
-| `ROBOHASH_BASE_URL` | var | upstream renderer |
+| `ROBOHASH_BASE_URL` | secret | upstream renderer; set with `wrangler secret put`, never as a `[vars]` entry (a variable and a secret with the same name fail the deploy with Cloudflare 10053) |
 | `TTL_DAYS` | var | default retention, clamped 1..=7 |
 
 `wrangler.toml` uses the KV id created for the deployment account. On a new
@@ -36,7 +36,7 @@ account, create your own and replace it. Before the first deploy:
 ```bash
 npx wrangler r2 bucket create avatar-avatars   # enable R2 in the dashboard first
 npx wrangler kv namespace create SESSIONS      # replace the id in wrangler.toml
-npx wrangler secret list                    # no secret is required today
+npx wrangler secret put ROBOHASH_BASE_URL      # renderer URL, e.g. https://robohash.org
 ```
 
 Deploy: `npx wrangler deploy` (or `npm run deploy`). Local development:
@@ -45,9 +45,13 @@ Deploy: `npx wrangler deploy` (or `npm run deploy`). Local development:
 
 ## Limits the code enforces
 
-- At most six upstream requests in flight; a batch of 50 runs as 6×8 + 2.
+- At most six upstream requests in flight; a batch of 25 runs as five waves
+  (6+6+6+6+1).
+- On the Free plan the working batch is 25 avatars: each one costs a fetch plus
+  an R2 put, so `2 × 25 = 50` fits the 50-subrequest budget. The form, the hint
+  and the invalid-count message say 25 in both languages.
 - A batch is refused before the first fetch when `2 × count` exceeds
-  `MAX_SUBREQUESTS`; the answer is `503` with
+  `MAX_SUBREQUESTS`; asking for 50 on Free answers `503` with
   `{"error": "batch needs 100 subrequests but the invocation budget is 50"}`.
 - The ZIP never materialises: chunks come from R2 and the central directory is
   written last. Peak memory is one chunk.

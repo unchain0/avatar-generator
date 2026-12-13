@@ -20,9 +20,12 @@ Conta de destino: `839e08c476ea2fb576b88a2f69545a4b` (subdomínio
 `cloudflare-0m09l`), zona `unchain0.com` ativa. Nenhuma rota foi
 anexada e o DNS de `avatar.unchain0.com` continua no VPS.
 
-Pré-condição de plano: Workers Paid (US$ 5/mês). No Free, o teto é 50
-subrequests por invocação e um lote de 50 custa 100 (50 buscas + 50 escritas no
-R2); sem Paid o item 9 falha por desenho, não por bug.
+Pré-condição de plano: Workers Paid (US$ 5/mês). No Free, o orçamento é 50
+subrequests por invocação e cada avatar custa 2 (uma busca + uma escrita no R2),
+então o maior lote que cabe é 25. O formulário, o hint e a mensagem de erro
+dizem 25; `count=50` custa 100 e responde o 503 tipado
+(`batch needs 100 subrequests but the invocation budget is 50`). Sem Paid o
+lote acima de 25 falha por desenho, não por bug.
 
 ## A. Disponibilidade e borda
 
@@ -42,8 +45,10 @@ R2); sem Paid o item 9 falha por desenho, não por bug.
    avatares, `id` UUIDv7, `seed` sha256 de 64 hex, `expires_at` = agora + 1 dia. BLOCKED
 8. Mesma seed fixa em duas chamadas → mesmos `seed` derivados (determinismo igual
    ao da VPS). BLOCKED
-9. count=50 → 50 avatares em < 10 s, sem 1102/1101, com no máximo 6 buscas ao
-   upstream em voo; count=0 e count=51 → 400 com `error` legível. BLOCKED
+9. count=25 → 25 avatares em < 10 s, sem 1102/1101, com no máximo 6 buscas ao
+   upstream em voo; count=50 → 503
+   `batch needs 100 subrequests but the invocation budget is 50`; count=0 e
+   count=51 → 400 com `error` legível. BLOCKED
 10. size fora de {50,100,200,300,400,500,640,800,1024} → 400. BLOCKED
 11. seed com 129 chars → 400; set `set9` → 400; background `bg9` → 400. BLOCKED
 12. 61 POSTs no mesmo minuto, mesmo IP → o 61º responde 429 (`rate limit exceeded`). BLOCKED
@@ -103,7 +108,7 @@ R2); sem Paid o item 9 falha por desenho, não por bug.
 | Quotas globais | 10.000 avatares / 1 GiB no índice | não aplicadas; limite de 100 por sessão permanece | sem índice global; o teto por sessão é o caminho quente |
 | Expiração | tarefa no processo a cada 10 min | cron `*/10` lista `avatars/` no R2 e apaga o que venceu; a sessão poda na leitura | não há processo longo no Worker |
 | Rate limit | 60/min por IP, ponderado pelo `count` | binding de Rate Limiting: 60/min por IP, 1 por requisição (sem peso); prévia 240/min; ZIP 10/min | a API do binding não recebe `delta`; o teto de sessão e o orçamento limitam o lote |
-| Subrequests | sem limite de plataforma | `MAX_SUBREQUESTS` (default 10.000) cobra `fetch` + `put` no R2 (2 por avatar); leituras/escritas de KV não entram na conta | é a aritmética aceita no item 9; KV tem quota própria |
+| Subrequests | sem limite de plataforma | `MAX_SUBREQUESTS` (commitado em 50) cobra `fetch` + `put` no R2 (2 por avatar); leituras/escritas de KV não entram na conta; o lote que cabe no Free é 25 | é a aritmética aceita no item 9; KV tem quota própria |
 | Índice de sessão | mutex no processo; leitura-escrita atômica | KV sem transação: duas gerações simultâneas na mesma sessão podem perder a última escrita (last-write-wins); a UI desabilita o botão durante o envio | KV não tem compare-and-swap; um Durable Object por sessão é o próximo passo se isso aparecer |
 | Vida do índice | arquivo local | `session:<id>` no KV expira 8 dias após a última escrita | não deixa chaves órfãs para sempre |
 | ZIP | buffer inteiro em memória | stream: cabeçalho, chunks do R2, descritor, diretório central no fim | itens 18 e 33; nunca `arrayBuffer` do arquivo inteiro |
@@ -114,12 +119,16 @@ R2); sem Paid o item 9 falha por desenho, não por bug.
 
 ## Evidência local (não substitui a URL publicada)
 
-`cd workers && cargo test` — 28 testes do contrato, todos passando:
+`cd workers && cargo test` — 31 testes do contrato, todos passando:
 
 - `waves::tests::fifty_against_six_is_nine_waves_with_no_more_than_six_in_flight`
   prova o item 9 na parte de concorrência (ondas 6×8 + 2).
 - `budget::tests::a_batch_of_fifty_does_not_fit_the_free_budget` prova o erro
   tipado 503 quando o lote não cabe em 50; `..._fits_the_paid_budget` prova 10.000.
+- `budget::tests::the_renderer_url_is_a_secret_not_a_committed_variable` falha se
+  `ROBOHASH_BASE_URL` voltar ao `[vars]` (Cloudflare 10053 no deploy).
+- `html::tests::the_count_copy_matches_the_free_batch_cap` fixa o teto de 25 no
+  formulário, no hint e na mensagem de erro, em PT e EN.
 - `zipstream::tests::streamed_archive_unzips_with_every_entry_intact` monta o ZIP
   em chunks, impõe teto de chunk e abre o resultado com o crate `zip`.
 - `contract::tests::session_index_prunes_expired_keeps_order_and_caps_at_one_hundred`
@@ -141,6 +150,9 @@ próprio Worker. `https://robohash.org` respondeu `502` (Cloudflare) de 00:20 a
 `200 image/png`; a build publicada continua apontando para
 `https://robohash.org`. Isto é execução real do Worker, mas **não** é a URL
 publicada: os itens continuam BLOCKED até a implantação.
+
+Essas execuções locais usaram o orçamento padrão de 10.000 (o `wrangler.toml`
+ainda não fixava 50); com o valor commitado, `count=50` responde o 503 tipado.
 
 Contrato da QA (`contract.sh`): light `PASS 20/20`; heavy `PASS 21, FAIL 1`, e o
 único FAIL foi a suposição do harness de que o primeiro membro do ZIP é o

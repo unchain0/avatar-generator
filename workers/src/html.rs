@@ -3,7 +3,8 @@
 //! attribute there is part of the contract.
 
 use crate::contract::{
-    AvatarOptions, AvatarRecord, AvatarView, Background, RoboSet, MAX_TTL_DAYS, VALID_SIZES,
+    AvatarOptions, AvatarRecord, AvatarView, Background, RoboSet, FREE_MAX_BATCH, MAX_TTL_DAYS,
+    VALID_SIZES,
 };
 use crate::texts::{Texts, EN, PT_BR};
 use serde::Serialize;
@@ -97,7 +98,7 @@ pub fn render_page(model: &PageModel) -> String {
     push_tag_text(&mut html, "p", texts.lede);
     html.push_str("</div>");
 
-    push_workspace(&mut html, lang, texts, model.default_ttl, model.max_ttl);
+    push_workspace(&mut html, texts, model.default_ttl, model.max_ttl);
     html.push_str("<p id=\"status\" class=\"status\" role=\"status\" aria-live=\"polite\"></p>");
     push_collection(&mut html, texts, &model.avatars);
     html.push_str("</main>");
@@ -139,7 +140,7 @@ fn push_lang_button(html: &mut String, code: &str, label: &str, text: &str, pres
     html.push_str("</button>");
 }
 
-fn push_workspace(html: &mut String, lang: &str, texts: Texts, default_ttl: i64, max_ttl: i64) {
+fn push_workspace(html: &mut String, texts: Texts, default_ttl: i64, max_ttl: i64) {
     html.push_str("<section class=\"workspace\" aria-label=\"");
     html.push_str(&escape_attr(texts.preview_label));
     html.push_str("\"><form id=\"generateForm\" class=\"panel\"><fieldset class=\"pick\"><legend>");
@@ -192,16 +193,13 @@ fn push_workspace(html: &mut String, lang: &str, texts: Texts, default_ttl: i64,
     html.push_str(&escape_attr(texts.seed_placeholder));
     html.push_str("\" autocomplete=\"off\"/></div>");
 
-    let (count_hint, ttl_hint) = if lang == "en" {
-        ("1 to 50", "1 to 7 days")
-    } else {
-        ("1 a 50", "1 a 7 dias")
-    };
     html.push_str("<div class=\"field\"><label for=\"count\">");
     html.push_str(&escape_text(texts.count_label));
     html.push_str("</label><p class=\"hint\" id=\"count-hint\">");
-    html.push_str(count_hint);
-    html.push_str("</p><input type=\"number\" id=\"count\" name=\"count\" min=\"1\" max=\"50\" value=\"1\" required aria-describedby=\"count-hint\"/></div>");
+    html.push_str(&escape_text(texts.count_hint));
+    html.push_str("</p><input type=\"number\" id=\"count\" name=\"count\" min=\"1\" max=\"");
+    html.push_str(&FREE_MAX_BATCH.to_string());
+    html.push_str("\" value=\"1\" required aria-describedby=\"count-hint\"/></div>");
 
     html.push_str("<div class=\"field\"><label for=\"size\">");
     html.push_str(&escape_text(texts.size_label));
@@ -218,7 +216,7 @@ fn push_workspace(html: &mut String, lang: &str, texts: Texts, default_ttl: i64,
     html.push_str("<div class=\"field\"><label for=\"ttl_days\">");
     html.push_str(&escape_text(texts.ttl_label));
     html.push_str("</label><p class=\"hint\" id=\"ttl-hint\">");
-    html.push_str(ttl_hint);
+    html.push_str(&escape_text(texts.ttl_hint));
     html.push_str("</p><input type=\"number\" id=\"ttl_days\" name=\"ttl_days\" min=\"1\" max=\"");
     html.push_str(&max_ttl.to_string());
     html.push_str("\" value=\"");
@@ -399,7 +397,7 @@ pub fn sample_options() -> AvatarOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::AvatarRecord;
+    use crate::contract::{AvatarRecord, FREE_MAX_BATCH, FREE_MAX_SUBREQUESTS};
 
     fn records() -> Vec<AvatarRecord> {
         (0..3)
@@ -502,6 +500,35 @@ mod tests {
         assert!(en.contains(
             "data-lang=\"pt-br\" aria-label=\"Português (PT)\" aria-pressed=\"false\" class=\"\""
         ));
+    }
+
+    #[test]
+    fn the_count_copy_matches_the_free_batch_cap() {
+        assert_eq!(FREE_MAX_BATCH, FREE_MAX_SUBREQUESTS / 2);
+        assert_eq!(EN.count_hint, format!("1 to {FREE_MAX_BATCH}"));
+        assert_eq!(PT_BR.count_hint, format!("1 a {FREE_MAX_BATCH}"));
+        assert!(EN.msg_invalid.contains(&FREE_MAX_BATCH.to_string()));
+        assert!(PT_BR.msg_invalid.contains(&FREE_MAX_BATCH.to_string()));
+
+        for (lang, hint, invalid) in [
+            ("pt-br", format!("1 a {FREE_MAX_BATCH}"), PT_BR.msg_invalid),
+            ("en", format!("1 to {FREE_MAX_BATCH}"), EN.msg_invalid),
+        ] {
+            let html = page(lang, &[]);
+            assert!(
+                html.contains(&format!("id=\"count-hint\">{hint}<")),
+                "count hint must promise {hint} ({lang})"
+            );
+            assert!(
+                html.contains(&format!("max=\"{FREE_MAX_BATCH}\"")),
+                "count field must cap at {FREE_MAX_BATCH} ({lang})"
+            );
+            assert!(
+                html.contains(invalid),
+                "the invalid-count message must state the cap ({lang})"
+            );
+            assert!(!html.contains("1 a 50") && !html.contains("1 to 50"));
+        }
     }
 
     #[test]

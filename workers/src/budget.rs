@@ -178,6 +178,17 @@ mod tests {
         );
     }
 
+    /// The renderer URL is an encrypted secret, not a `[vars]` entry. A
+    /// variable and a secret sharing a name fail the deploy with Cloudflare
+    /// 10053 "Binding name already in use", so the file must never bind it.
+    #[test]
+    fn the_renderer_url_is_a_secret_not_a_committed_variable() {
+        assert!(
+            committed_binding("ROBOHASH_BASE_URL").is_none(),
+            "wrangler.toml must not bind ROBOHASH_BASE_URL; set it with `wrangler secret put ROBOHASH_BASE_URL`"
+        );
+    }
+
     #[test]
     fn the_limit_and_concurrency_bindings_are_safe() {
         assert_eq!(parse_limit(None), DEFAULT_MAX_SUBREQUESTS);

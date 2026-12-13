@@ -27,6 +27,9 @@ pub const MAX_UPSTREAM_CONCURRENCY: usize = 6;
 pub const DEFAULT_MAX_SUBREQUESTS: u32 = 10_000;
 /// Workers Free allows 50 subrequests per invocation.
 pub const FREE_MAX_SUBREQUESTS: u32 = 50;
+/// Largest batch a Free invocation can pay for: every avatar costs one fetch
+/// plus one R2 put, so `count × 2` has to fit the 50-subrequest budget.
+pub const FREE_MAX_BATCH: u32 = FREE_MAX_SUBREQUESTS / 2;
 
 pub const PREVIEW_MIN_SIZE: u32 = 16;
 pub const PREVIEW_MAX_SIZE: u32 = 1024;

@@ -123,6 +123,16 @@ curl -X POST http://localhost:8080/generate \
   -d '{"count":3,"seed":"hello","set":"set2","background":"bg1","size":200,"ttl_days":1}'
 ```
 
+
+## Cloudflare Workers
+
+`workers/` is a Rust Worker that serves the same HTTP contract with R2 for
+PNG bytes, KV for the session index, rate limiting bindings and a `*/10` cron
+for expiry. It runs in waves of at most six upstream requests and refuses a
+batch that does not fit `MAX_SUBREQUESTS` with a typed 503. See
+`workers/README.md` for bindings and deploy, and `workers/ACCEPTANCE.md` for
+the checklist and the differences from this server.
+
 ## Development
 
 ```bash

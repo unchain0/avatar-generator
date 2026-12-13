@@ -1,0 +1,53 @@
+# Generated: workers/
+# Build: worker-build reads this file through Wrangler.
+name = "avatar"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-12-01"
+upload_source_maps = true
+
+[build]
+command = "worker-build --release"
+
+[vars]
+ROBOHASH_BASE_URL = "https://robohash.org"
+TTL_DAYS = "1"
+# Workers Paid allows 10,000; Workers Free allows 50.
+MAX_SUBREQUESTS = "10000"
+# Cloudflare documents six simultaneous connections; the code never exceeds it.
+MAX_UPSTREAM_CONCURRENCY = "6"
+
+[[r2_buckets]]
+binding = "AVATARS"
+bucket_name = "avatar-avatars"
+
+# Replace with `wrangler kv namespace create SESSIONS` output before deploying.
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "00000000000000000000000000000000"
+
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 60
+  period = 60
+
+[[ratelimits]]
+name = "PREVIEW_RATE_LIMITER"
+namespace_id = "1002"
+
+  [ratelimits.simple]
+  limit = 240
+  period = 60
+
+[[ratelimits]]
+name = "ARCHIVE_RATE_LIMITER"
+namespace_id = "1003"
+
+  [ratelimits.simple]
+  limit = 10
+  period = 60
+
+[triggers]
+crons = ["*/10 * * * *"]

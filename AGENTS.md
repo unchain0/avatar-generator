@@ -27,6 +27,9 @@ static files in `static/`, avatars and the session index on disk under
   HTTP-level tests.
 - `leptos-slice/` isolated Leptos SSR crate; the app mounts its static page at
   `GET /__leptos` without changing the existing screens.
+- `workers/` Cloudflare Workers deployment (Rust, R2 + KV, own cargo
+  workspace): `workers/README.md` has the bindings, `workers/ACCEPTANCE.md`
+  the checklist and its divergences. Its checks are separate from this ladder.
 
 ## Validation ladder
 

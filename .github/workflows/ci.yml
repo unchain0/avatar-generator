@@ -43,6 +43,37 @@ jobs:
       - name: Test
         run: cargo test --all-targets
 
+
+  workers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: workers
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: workers -> target
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy (host contract)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Clippy (wasm bindings)
+        run: cargo clippy --target wasm32-unknown-unknown --lib -- -D warnings
+      - name: Test the HTTP contract
+        run: cargo test --all-targets
+      - name: Check the wasm bundle
+        run: cargo check --target wasm32-unknown-unknown --release
+      - name: Install worker-build
+        run: cargo install worker-build --locked
+      - name: Build the Worker
+        run: worker-build --release
+
   leptos:
     runs-on: ubuntu-latest
     timeout-minutes: 35

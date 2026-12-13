@@ -25,7 +25,7 @@ Rust Worker (`workers-rs`) for the same HTTP contract as the Axum deployment:
 | `RATE_LIMITER` | Rate Limiting | 60/min per IP on `/generate` |
 | `PREVIEW_RATE_LIMITER` | Rate Limiting | 240/min per IP on `/preview` |
 | `ARCHIVE_RATE_LIMITER` | Rate Limiting | 10/min per IP on `/download-all` |
-| `MAX_SUBREQUESTS` | var | default `10000`; Workers Free is `50` |
+| `MAX_SUBREQUESTS` | var | committed as `50` for the Free account; set `10000` on Paid |
 | `MAX_UPSTREAM_CONCURRENCY` | var | may lower the hard ceiling of 6 |
 | `ROBOHASH_BASE_URL` | var | upstream renderer |
 | `TTL_DAYS` | var | default retention, clamped 1..=7 |

@@ -169,6 +169,18 @@ mod tests {
         assert_eq!(budget.used(), 50);
 
         let error = SubrequestBudget::new(parse_limit(Some(&committed)))
+            .admit_batch(26)
+            .expect_err("a batch of 26 costs 52 subrequests");
+        assert_eq!(
+            error,
+            AppError::BudgetExceeded {
+                needed: 52,
+                limit: 50
+            }
+        );
+        assert_eq!(error.status(), 503);
+
+        let error = SubrequestBudget::new(parse_limit(Some(&committed)))
             .admit_batch(50)
             .expect_err("a batch of 50 costs 100 subrequests");
         assert_eq!(error.status(), 503);

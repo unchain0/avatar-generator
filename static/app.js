@@ -19,6 +19,20 @@
         status.classList.toggle("error", Boolean(isError));
     }
 
+    // Only page copy reaches the live region. A browser network failure reads
+    // "Failed to fetch" in English on the pt-BR page, and the worker answers in
+    // English too, so anything this file did not type itself falls back to the
+    // translated generic message.
+    function pageError(message) {
+        const error = new Error(message);
+        error.pageText = true;
+        return error;
+    }
+
+    function statusText(error) {
+        return error && error.pageText ? error.message : body.dataset.msgError;
+    }
+
     function valueOf(id) {
         return document.getElementById(id).value;
     }
@@ -177,16 +191,15 @@
                 body: JSON.stringify(payload),
             });
             if (!response.ok) {
-                let detail = body.dataset.msgError;
-                try {
-                    const problem = await response.json();
-                    if (problem.error) detail = problem.error;
-                } catch (ignore) {}
-                throw new Error(detail);
+                // The worker's "error" field is English; the page names the
+                // rate limit itself and uses its own copy for everything else.
+                throw pageError(
+                    response.status === 429 ? body.dataset.msgRateLimited : body.dataset.msgError
+                );
             }
             reloadWithMessage(body.dataset.msgGenerated);
         } catch (error) {
-            setStatus(error.message || body.dataset.msgError, true);
+            setStatus(statusText(error), true);
             generateBtn.disabled = false;
             generateBtn.removeAttribute("aria-busy");
         }
@@ -202,7 +215,7 @@
         if (!confirmDelete(button)) return;
         try {
             const response = await fetch("/avatar/" + encodeURIComponent(id), { method: "DELETE" });
-            if (!response.ok) throw new Error(body.dataset.msgError);
+            if (!response.ok) throw pageError(body.dataset.msgError);
             const card = gallery.querySelector('.card[data-id="' + CSS.escape(id) + '"]');
             if (card) card.remove();
             const remaining = gallery.querySelector(".card");
@@ -215,7 +228,7 @@
             const goal = (next || remaining).querySelector(".remove");
             if (goal) goal.focus();
         } catch (error) {
-            setStatus(error.message, true);
+            setStatus(statusText(error), true);
         }
     }
 
@@ -223,10 +236,10 @@
         if (!window.confirm(body.dataset.confirmClear)) return;
         try {
             const response = await fetch("/clear-all", { method: "POST" });
-            if (!response.ok) throw new Error(body.dataset.msgError);
+            if (!response.ok) throw pageError(body.dataset.msgError);
             reloadWithMessage(body.dataset.msgCleared);
         } catch (error) {
-            setStatus(error.message, true);
+            setStatus(statusText(error), true);
         }
     }
 
@@ -257,7 +270,7 @@
         try {
             const response = await fetch("/download-all");
             if (!response.ok) {
-                throw new Error(await archiveError(response));
+                throw pageError(await archiveError(response));
             }
             const blob = await response.blob();
             const href = URL.createObjectURL(blob);
@@ -270,7 +283,7 @@
             URL.revokeObjectURL(href);
             setStatus(body.dataset.msgArchiveReady, false);
         } catch (error) {
-            setStatus(error.message, true);
+            setStatus(statusText(error), true);
         } finally {
             downloadAllBtn.disabled = false;
         }

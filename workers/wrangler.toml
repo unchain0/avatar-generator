@@ -1,0 +1,53 @@
+# Generated: workers/
+# Build: worker-build reads this file through Wrangler.
+name = "avatar"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-12-01"
+upload_source_maps = true
+
+[build]
+command = "worker-build --release"
+
+# ROBOHASH_BASE_URL is an encrypted secret, never a [vars] entry: a variable
+# and a secret with the same name fail the deploy with Cloudflare error 10053
+# "Binding name already in use". The renderer URL is set only with:
+#   npx wrangler secret put ROBOHASH_BASE_URL
+[vars]
+TTL_DAYS = "1"
+# Workers Free allows 50 subrequests per invocation (Workers Paid allows
+# 10,000). The account is Free: a binding above the plan's budget lets a batch
+# start and die on the platform limit instead of answering the typed 503.
+MAX_SUBREQUESTS = "50"
+# Cloudflare documents six simultaneous connections; the code never exceeds it.
+MAX_UPSTREAM_CONCURRENCY = "6"
+
+[[r2_buckets]]
+binding = "AVATARS"
+bucket_name = "avatar-avatars"
+
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 60
+  period = 60
+
+[[ratelimits]]
+name = "PREVIEW_RATE_LIMITER"
+namespace_id = "1002"
+
+  [ratelimits.simple]
+  limit = 240
+  period = 60
+
+[[ratelimits]]
+name = "ARCHIVE_RATE_LIMITER"
+namespace_id = "1003"
+
+  [ratelimits.simple]
+  limit = 10
+  period = 60
+
+[triggers]
+crons = ["*/10 * * * *"]

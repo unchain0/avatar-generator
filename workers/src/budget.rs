@@ -7,8 +7,8 @@
 
 use crate::contract::AppError;
 
-/// Upstream fetches plus R2 writes. KV reads and writes have their own quota
-/// and are not charged here, matching the accepted accounting in
+/// Upstream fetches plus R2 writes. The session listing that reads the view of
+/// the session is not charged here, matching the accepted accounting in
 /// `ACCEPTANCE.md`: a batch of 50 costs 50 fetches + 50 R2 puts = 100.
 pub fn batch_cost(count: u32) -> u32 {
     count.saturating_mul(2)

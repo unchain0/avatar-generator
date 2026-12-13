@@ -25,11 +25,6 @@ MAX_UPSTREAM_CONCURRENCY = "6"
 binding = "AVATARS"
 bucket_name = "avatar-avatars"
 
-# Replace with `wrangler kv namespace create SESSIONS` output before deploying.
-[[kv_namespaces]]
-binding = "SESSIONS"
-id = "962011bdfb7b4888b07e8a638ca89c7c"
-
 [[ratelimits]]
 name = "RATE_LIMITER"
 namespace_id = "1001"

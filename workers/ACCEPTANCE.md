@@ -73,7 +73,7 @@ deploy; onde a execução na rota existe, ela vale.
     depois do vencimento (prova: objeto criado com `expires_at` no passado,
     próximo tick some; log do Worker sem erro). BLOCKED
 23. Worker reciclado (nova isolate) → a galeria da sessão continua no HTML (estado
-    em KV/R2, não em memória). BLOCKED
+    no R2, não em memória). BLOCKED
 24. `wrangler tail` durante todo o checklist: nenhuma exceção não tratada, nenhum
     `500` do runtime, nenhum erro de binding. BLOCKED
 
@@ -102,13 +102,13 @@ deploy; onde a execução na rota existe, ela vale.
 
 | Área | VPS (baseline) | Workers | Motivo |
 | --- | --- | --- | --- |
-| Bytes e índice | disco (`DATA_DIR`) com `index.json` global | R2 `avatars/<id>.png`; KV `session:<id>` com no máximo 100 registros | 128 MB/isolate e item 3 da QA: a galeria lê só a sessão |
+| Bytes e índice | disco (`DATA_DIR`) com `index.json` global | R2 `avatars/<session>/<id>.png`; o registro da sessão vai nos metadados do próprio objeto e a view é um `list` do prefixo (≤100) | 128 MB/isolate e item 3 da QA: a galeria lê só a sessão; sem documento de índice não há segunda escrita por geração |
 | Quotas globais | 10.000 avatares / 1 GiB no índice | não aplicadas; limite de 100 por sessão permanece | sem índice global; o teto por sessão é o caminho quente |
 | Expiração | tarefa no processo a cada 10 min | cron `*/10` lista `avatars/` no R2 e apaga o que venceu; a sessão poda na leitura | não há processo longo no Worker |
 | Rate limit | 60/min por IP, ponderado pelo `count` | binding de Rate Limiting: 60/min por IP, 1 por requisição (sem peso); prévia 240/min; ZIP 10/min | a API do binding não recebe `delta`; o teto de sessão e o orçamento limitam o lote |
-| Subrequests | sem limite de plataforma | `MAX_SUBREQUESTS` (commitado em 50) cobra `fetch` + `put` no R2 (2 por avatar); leituras/escritas de KV não entram na conta; o lote que cabe no Free é 25 | é a aritmética aceita no item 9; KV tem quota própria |
-| Índice de sessão | mutex no processo; leitura-escrita atômica | KV sem transação: duas gerações simultâneas na mesma sessão podem perder a última escrita (last-write-wins); a UI desabilita o botão durante o envio | KV não tem compare-and-swap; um Durable Object por sessão é o próximo passo se isso aparecer |
-| Vida do índice | arquivo local | `session:<id>` no KV expira 8 dias após a última escrita | não deixa chaves órfãs para sempre |
+| Subrequests | sem limite de plataforma | `MAX_SUBREQUESTS` (commitado em 50) cobra `fetch` + `put` no R2 (2 por avatar); o `list` do prefixo da sessão não entra na conta; o lote que cabe no Free é 25 | é a aritmética aceita no item 9 |
+| Índice de sessão | mutex no processo; leitura-escrita atômica | derivado do R2: um `list` do prefixo da sessão, cada registro lido dos metadados do objeto; teto de 100 checado antes do render; duas gerações simultâneas na mesma sessão podem estourar o teto em poucas unidades, e a UI desabilita o botão durante o envio | não existe documento de índice para perder escrita; um Durable Object por sessão continua o próximo passo se o teto estrito sob concorrência importar |
+| Vida do índice | arquivo local | não existe índice separado: o objeto expira no R2 e o cron `*/10` apaga; a leitura para de servir o que venceu | sem chave órfã para expirar; `ExpiresAt` é a única fonte |
 | ZIP | buffer inteiro em memória | stream: cabeçalho, chunks do R2, descritor, diretório central no fim | itens 18 e 33; nunca `arrayBuffer` do arquivo inteiro |
 | Hidratação | bundle Leptos em `/pkg` + `hydrate.js` | HTML do servidor + `app.js`; sem bundle | Leptos SSR exige runtime nativo/Axum, incompatível com wasm32 do Worker |
 | Concorrência | semáforo de 10 | ondas de no máximo 6, teto fixo no código e binding que só reduz | limite documentado de 6 conexões por invocação |
@@ -117,7 +117,7 @@ deploy; onde a execução na rota existe, ela vale.
 
 ## Evidência local (não substitui a URL publicada)
 
-`cd workers && cargo test` — 31 testes do contrato, todos passando:
+`cd workers && cargo test` — 35 testes do contrato, todos passando:
 
 - `waves::tests::fifty_against_six_is_nine_waves_with_no_more_than_six_in_flight`
   prova o item 9 na parte de concorrência (ondas 6×8 + 2).
@@ -131,6 +131,12 @@ deploy; onde a execução na rota existe, ela vale.
   em chunks, impõe teto de chunk e abre o resultado com o crate `zip`.
 - `contract::tests::session_index_prunes_expired_keeps_order_and_caps_at_one_hundred`
   prova o limite de 100 e a ordem da galeria (itens 13 e 14).
+- `contract::tests::a_session_admits_batches_until_the_cap` prova que o lote é
+  recusado com `400` quando passaria de 100, antes de qualquer render.
+- `contract::tests::record_metadata_round_trips_through_r2` prova que o registro
+  da sessão volta do metadado do objeto com os mesmos campos.
+- `contract::tests::object_keys_stay_inside_the_session_prefix` prova que a chave
+  fica dentro do prefixo da sessão e que um cookie hostil é descartado.
 - `contract::tests::derive_seed_matches_the_axum_deployment` fixa a derivação da
   VPS (item 8); `upstream_url_matches_the_axum_deployment` fixa a URL do upstream.
 
@@ -179,7 +185,7 @@ invertido). Conferência própria: 100 membros, cada sha256 igual ao
 | 19, 20 | delete `200`, segunda chamada `404`, card some; clear `200`, HTML sem cards |
 | 21 | prévia `200 image/png`; segunda chamada em 0,014 s sem tocar o upstream (cache no R2) |
 | 22 | objeto com `expires_at` forçado para o passado → cron `/cdn-cgi/local/scheduled` `200` → `GET /avatar/<id>` `404` e linha removida do R2; o objeto vivo continua `200` |
-| 23 | `wrangler dev` parado e subido de novo, mesmo cookie: 2 cards e 2 GETs `200` (estado no KV/R2, não em memória) |
+| 23 | `wrangler dev` parado e subido de novo, mesmo cookie: 2 cards e 2 GETs `200` (estado no R2, não em memória) |
 | 24 | 62 linhas de log no `wrangler dev`: zero `500`, zero exceção não tratada |
 | 25 | screenshot 1365×768 em PT-BR, mesma estrutura do `baseline-vps/root.png` |
 | 26 | botão Gerar → 3 cards, status "Avatares gerados.", `window.__errs` vazio |

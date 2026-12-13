@@ -8,7 +8,6 @@
 pub mod budget;
 pub mod contract;
 pub mod html;
-pub mod retry;
 pub mod texts;
 pub mod waves;
 pub mod zipstream;

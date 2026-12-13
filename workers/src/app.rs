@@ -1,20 +1,20 @@
 //! Workers bindings and HTTP handlers.
 //!
-//! Storage is R2 for PNG bytes and KV for the per-session index (at most
-//! `MAX_SESSION_AVATARS` records). The generation path runs in waves of at most
-//! six upstream requests and refuses a batch whose fetch + put cost does not
-//! fit `MAX_SUBREQUESTS`, before the first request leaves.
+//! Storage is R2 only: the PNG at `avatars/<session>/<id>.png` and its session
+//! record in the object metadata, so a generate writes that object and nothing
+//! else. The generation path runs in waves of at most six upstream requests and
+//! refuses a batch whose fetch + put cost does not fit `MAX_SUBREQUESTS`, before
+//! the first request leaves.
 
 use crate::budget::{parse_concurrency, parse_limit, SubrequestBudget};
 use crate::contract::{
-    avatar_url, cookie_value, derive_seed, is_png, random_base_seed, session_cookie,
-    validate_generate_request, validate_preview_size, AppError, AvatarOptions, AvatarRecord,
-    AvatarView, Background, GenerateRequest, GenerateResponse, PreviewQueryError, RoboSet,
-    SessionIndex, DEFAULT_TTL_DAYS, MAX_ARCHIVE_BYTES, MAX_AVATAR_BYTES, MAX_SESSION_AVATARS,
-    MAX_TTL_DAYS, PREVIEW_DEFAULT_SIZE, PREVIEW_SEED,
+    avatar_key, avatar_url, cookie_value, derive_seed, is_png, random_base_seed, session_cookie,
+    session_prefix, valid_session, validate_generate_request, validate_preview_size, AppError,
+    AvatarOptions, AvatarRecord, AvatarView, Background, GenerateRequest, GenerateResponse,
+    PreviewQueryError, RoboSet, SessionIndex, DEFAULT_TTL_DAYS, MAX_ARCHIVE_BYTES,
+    MAX_AVATAR_BYTES, MAX_TTL_DAYS, META_EXPIRES_AT, PREVIEW_DEFAULT_SIZE, PREVIEW_SEED,
 };
 use crate::html::{render_page, PageModel};
-use crate::retry::{self, Next};
 use crate::texts::Lang;
 use crate::waves::waves;
 use crate::zipstream::{zip_stream, BlobSource, ChunkStream, ZipEntry, ZipError};
@@ -111,65 +111,47 @@ impl Site {
             .unwrap_or_else(|| "https://robohash.org".to_string())
     }
 
-    fn kv(&self) -> std::result::Result<KvStore, AppError> {
-        self.env.kv("SESSIONS").map_err(|_| AppError::Storage)
-    }
-
     fn bucket(&self) -> std::result::Result<Bucket, AppError> {
         self.env.bucket("AVATARS").map_err(|_| AppError::Storage)
     }
 
+    /// The session view comes from R2: one listing under the session prefix,
+    /// each record read back from its object metadata. Nothing is written on
+    /// this path, so a burst of generates costs no extra storage write and has
+    /// no daily quota to exhaust.
     async fn session_index(&self, session: &str) -> std::result::Result<SessionIndex, AppError> {
-        let kv = self.kv()?;
-        match kv
-            .get(&session_key(session))
-            .text()
-            .await
-            .map_err(|_| AppError::Storage)?
-        {
-            Some(text) => serde_json::from_str(&text).map_err(|_| AppError::Storage),
-            None => Ok(SessionIndex::default()),
-        }
-    }
-
-    async fn save_session(
-        &self,
-        session: &str,
-        index: &SessionIndex,
-    ) -> std::result::Result<(), AppError> {
-        let kv = self.kv()?;
-        let body = serde_json::to_string(index).map_err(|_| AppError::Storage)?;
-        let ttl = (MAX_TTL_DAYS as u64 + 1) * 24 * 60 * 60;
-        let mut retries = 0;
+        let bucket = self.bucket()?;
+        let prefix = session_prefix(session);
+        let mut records = Vec::new();
+        let mut cursor: Option<String> = None;
         loop {
-            let put = kv
-                .put(&session_key(session), body.as_str())
-                .map_err(|error| {
-                    console_error!("session index put rejected: {error}");
-                    AppError::Storage
-                })?;
-            match put.expiration_ttl(ttl).execute().await {
-                Ok(()) => return Ok(()),
-                Err(error) => match retry::next_after_failure(retries) {
-                    Next::Retry(delay) => {
-                        console_warn!(
-                            "session index write failed (retry {} in {} ms): {error}",
-                            retries + 1,
-                            delay.as_millis()
-                        );
-                        Delay::from(delay).await;
-                        retries += 1;
+            let mut list = bucket
+                .list()
+                .prefix(prefix.clone())
+                .include(vec![worker::Include::CustomMetadata]);
+            if let Some(cursor) = &cursor {
+                list = list.cursor(cursor.clone());
+            }
+            let listed = list.execute().await.map_err(|error| {
+                console_error!("session listing failed for {prefix}: {error}");
+                AppError::StorageUnavailable
+            })?;
+            for object in listed.objects() {
+                if let Ok(metadata) = object.custom_metadata() {
+                    if let Some(record) = AvatarRecord::from_metadata(&metadata) {
+                        records.push(record);
                     }
-                    Next::GiveUp => {
-                        console_error!(
-                            "session index write failed after {} attempts: {error}",
-                            retries + 1
-                        );
-                        return Err(AppError::StorageUnavailable);
-                    }
-                },
+                }
+            }
+            if !listed.truncated() {
+                break;
+            }
+            cursor = listed.cursor();
+            if cursor.is_none() {
+                break;
             }
         }
+        Ok(SessionIndex::from_records(records, Utc::now()))
     }
 
     async fn fetch_png(
@@ -263,6 +245,39 @@ impl Site {
         let bucket = self.bucket()?;
         bucket.delete(key).await.map_err(|_| AppError::Storage)
     }
+
+    /// The PNG for one (session, id), or `None` when it is absent or expired.
+    /// Ownership is the key prefix plus the session cookie the handler read, so
+    /// one object read answers the whole request.
+    async fn owned_png(
+        &self,
+        session: &str,
+        id: &str,
+    ) -> std::result::Result<Option<Vec<u8>>, AppError> {
+        let bucket = self.bucket()?;
+        let object = bucket
+            .get(avatar_key(session, id))
+            .execute()
+            .await
+            .map_err(|_| AppError::Storage)?;
+        let Some(object) = object else {
+            return Ok(None);
+        };
+        if expired(&object) {
+            return Ok(None);
+        }
+        let Some(body) = object.body() else {
+            return Ok(None);
+        };
+        body.bytes().await.map(Some).map_err(|_| AppError::Storage)
+    }
+
+    /// True only for an object that exists and has not passed its expiry.
+    async fn object_is_live(&self, key: &str) -> std::result::Result<bool, AppError> {
+        let bucket = self.bucket()?;
+        let object = bucket.head(key).await.map_err(|_| AppError::Storage)?;
+        Ok(object.is_some_and(|object| !expired(&object)))
+    }
 }
 
 struct R2Source {
@@ -342,14 +357,12 @@ async fn generate(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
         return failure(&error);
     }
 
-    let mut index = match site.session_index(&session).await {
+    let index = match site.session_index(&session).await {
         Ok(index) => index,
         Err(error) => return failure(&error),
     };
-    let now = Utc::now();
-    index.prune(now);
-    if index.records.len() + validated.count as usize > MAX_SESSION_AVATARS {
-        return failure(&AppError::SessionFull);
+    if let Err(error) = index.admit(validated.count) {
+        return failure(&error);
     }
 
     let base_seed = validated.seed.clone().unwrap_or_else(random_base_seed);
@@ -384,13 +397,12 @@ async fn generate(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
                 bytes.len() as u64,
             );
             record.bytes = bytes.len() as u64;
-            let key = avatar_key(&record.id);
-            let mut metadata = std::collections::HashMap::new();
-            metadata.insert(
-                "expires_at".to_string(),
-                record.expires_at.timestamp().to_string(),
-            );
-            metadata.insert("session".to_string(), session.clone());
+            let key = avatar_key(&session, &record.id);
+            let Some(metadata) = record.metadata() else {
+                storage_failed = true;
+                console_error!("avatar {position} record could not be serialised");
+                continue;
+            };
             match site.put_object(&key, bytes, metadata).await {
                 Ok(()) => generated.push((position, record)),
                 Err(error) => {
@@ -402,23 +414,15 @@ async fn generate(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
     }
 
     if generated.is_empty() {
-        return failure(&if storage_failed {
-            AppError::Storage
-        } else {
-            AppError::UpstreamFailed
-        });
+        if storage_failed {
+            console_error!("no avatar could be stored for session {session}");
+            return failure(&AppError::StorageUnavailable);
+        }
+        return failure(&AppError::UpstreamFailed);
     }
 
     generated.sort_by_key(|(position, _)| *position);
     let avatars: Vec<AvatarView> = generated.iter().map(|(_, record)| record.view()).collect();
-    index
-        .records
-        .extend(generated.into_iter().map(|(_, record)| record));
-    index.prune(Utc::now());
-
-    if let Err(error) = site.save_session(&session, &index).await {
-        return failure(&error);
-    }
 
     let mut response = Response::from_json(&GenerateResponse {
         count: avatars.len(),
@@ -516,15 +520,12 @@ fn png(bytes: Vec<u8>, cache_control: Option<&str>) -> Result<Response> {
 async fn get_avatar(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let site = Site::from_env(&ctx.env);
     let session = session_id(&req);
-    let Some(id) = ctx.param("id").cloned() else {
+    let Some(id) = owned_id(&ctx) else {
         return failure(&AppError::NotFound);
     };
-    match load_owned(&site, &session, &id).await {
-        Ok(record) => match site.get_object(&avatar_key(&record.id)).await {
-            Ok(Some(bytes)) => png(bytes, Some("immutable")),
-            Ok(None) => failure(&AppError::NotFound),
-            Err(error) => failure(&error),
-        },
+    match site.owned_png(&session, &id).await {
+        Ok(Some(bytes)) => png(bytes, Some("immutable")),
+        Ok(None) => failure(&AppError::NotFound),
         Err(error) => failure(&error),
     }
 }
@@ -532,22 +533,19 @@ async fn get_avatar(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 async fn download(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let site = Site::from_env(&ctx.env);
     let session = session_id(&req);
-    let Some(id) = ctx.param("id").cloned() else {
+    let Some(id) = owned_id(&ctx) else {
         return failure(&AppError::NotFound);
     };
-    match load_owned(&site, &session, &id).await {
-        Ok(record) => match site.get_object(&avatar_key(&record.id)).await {
-            Ok(Some(bytes)) => {
-                let mut response = png(bytes, None)?;
-                response.headers_mut().set(
-                    "Content-Disposition",
-                    &format!("attachment; filename=\"{}.png\"", record.id),
-                )?;
-                Ok(response)
-            }
-            Ok(None) => failure(&AppError::NotFound),
-            Err(error) => failure(&error),
-        },
+    match site.owned_png(&session, &id).await {
+        Ok(Some(bytes)) => {
+            let mut response = png(bytes, None)?;
+            response.headers_mut().set(
+                "Content-Disposition",
+                &format!("attachment; filename=\"{id}.png\""),
+            )?;
+            Ok(response)
+        }
+        Ok(None) => failure(&AppError::NotFound),
         Err(error) => failure(&error),
     }
 }
@@ -555,26 +553,16 @@ async fn download(req: Request, ctx: RouteContext<()>) -> Result<Response> {
 async fn delete_avatar(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let site = Site::from_env(&ctx.env);
     let session = session_id(&req);
-    let Some(id) = ctx.param("id").cloned() else {
+    let Some(id) = owned_id(&ctx) else {
         return failure(&AppError::NotFound);
     };
-    let mut index = match site.session_index(&session).await {
-        Ok(index) => index,
+    let key = avatar_key(&session, &id);
+    match site.object_is_live(&key).await {
+        Ok(true) => {}
+        Ok(false) => return failure(&AppError::NotFound),
         Err(error) => return failure(&error),
-    };
-    let now = Utc::now();
-    if !index
-        .records
-        .iter()
-        .any(|record| record.id == id && record.is_live(now))
-    {
-        return failure(&AppError::NotFound);
     }
-    index.records.retain(|record| record.id != id);
-    if let Err(error) = site.save_session(&session, &index).await {
-        return failure(&error);
-    }
-    if let Err(error) = site.delete_object(&avatar_key(&id)).await {
+    if let Err(error) = site.delete_object(&key).await {
         console_warn!("avatar object delete failed: {error}");
     }
     Response::from_json(&json!({"success": true}))
@@ -589,12 +577,9 @@ async fn clear_all(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     };
     let removed = index.records.len();
     for record in &index.records {
-        if let Err(error) = site.delete_object(&avatar_key(&record.id)).await {
+        if let Err(error) = site.delete_object(&avatar_key(&session, &record.id)).await {
             console_warn!("avatar object delete failed: {error}");
         }
-    }
-    if let Err(error) = site.save_session(&session, &SessionIndex::default()).await {
-        return failure(&error);
     }
     Response::from_json(&json!({"success": true, "removed": removed}))
 }
@@ -631,7 +616,7 @@ async fn download_all(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let entries: Vec<ZipEntry> = live
         .iter()
         .map(|record| ZipEntry {
-            key: avatar_key(&record.id),
+            key: avatar_key(&session, &record.id),
             name: format!("{}.png", record.id),
             size: record.bytes,
             created_at: record.created_at,
@@ -681,19 +666,6 @@ async fn favicon(_req: Request, _ctx: RouteContext<()>) -> Result<Response> {
     Ok(response)
 }
 
-async fn load_owned(
-    site: &Site,
-    session: &str,
-    id: &str,
-) -> std::result::Result<AvatarRecord, AppError> {
-    let index = site.session_index(session).await?;
-    index
-        .live(Utc::now())
-        .into_iter()
-        .find(|record| record.id == id)
-        .ok_or(AppError::NotFound)
-}
-
 async fn purge_expired(site: &Site) -> std::result::Result<(), AppError> {
     let bucket = site.bucket()?;
     let now = Utc::now().timestamp();
@@ -731,12 +703,22 @@ async fn purge_expired(site: &Site) -> std::result::Result<(), AppError> {
     Ok(())
 }
 
-fn session_key(session: &str) -> String {
-    format!("session:{session}")
+/// A path `:id` may address an object only when it is the uuid the generator
+/// minted; any other text could try to walk out of the session prefix.
+fn owned_id(ctx: &RouteContext<()>) -> Option<String> {
+    let id = ctx.param("id")?;
+    uuid::Uuid::parse_str(id).ok().map(|_| id.clone())
 }
 
-fn avatar_key(id: &str) -> String {
-    format!("avatars/{id}.png")
+/// An object is expired once its `expires_at` metadata is in the past; the
+/// cron deletes it, the read path just stops serving it.
+fn expired(object: &Object) -> bool {
+    object
+        .custom_metadata()
+        .ok()
+        .and_then(|metadata| metadata.get(META_EXPIRES_AT).cloned())
+        .and_then(|value| value.parse::<i64>().ok())
+        .is_some_and(|expires| expires <= Utc::now().timestamp())
 }
 
 fn preview_key(set: &RoboSet, background: &Background, size: u32) -> String {
@@ -748,11 +730,12 @@ fn preview_key(set: &RoboSet, background: &Background, size: u32) -> String {
 }
 
 fn session_id(req: &Request) -> String {
-    cookie_value(
-        req.headers().get("Cookie").ok().flatten().as_deref(),
-        SESSION_COOKIE,
-    )
-    .unwrap_or_else(random_base_seed)
+    let cookie = req.headers().get("Cookie").ok().flatten();
+    cookie_value(cookie.as_deref(), SESSION_COOKIE)
+        // The id becomes a key prefix: a value that is not hex is replaced
+        // instead of being used to address another session's objects.
+        .filter(|value| valid_session(value))
+        .unwrap_or_else(random_base_seed)
 }
 
 fn language(req: &Request) -> Lang {

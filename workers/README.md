@@ -14,14 +14,13 @@ Rust Worker (`workers-rs`) for the same HTTP contract as the Axum deployment:
   CRC32 computed as bytes pass).
 - `src/html.rs`, `src/texts.rs` — the index document and copy, same markup as
   `leptos-slice/`.
-- `src/app.rs` — wasm-only: R2, KV, rate limiters, fetch and cron handlers.
+- `src/app.rs` — wasm-only: R2, rate limiters, fetch and cron handlers.
 
 ## Bindings
 
 | Binding | Type | Purpose |
 | --- | --- | --- |
-| `AVATARS` | R2 bucket | PNG bytes at `avatars/<id>.png`; preview cache at `preview/...` |
-| `SESSIONS` | KV namespace | `session:<id>` index, at most 100 records |
+| `AVATARS` | R2 bucket | PNG bytes at `avatars/<session>/<id>.png` with the session record in the object metadata (≤100 per session); preview cache at `preview/...` |
 | `RATE_LIMITER` | Rate Limiting | 60/min per IP on `/generate` |
 | `PREVIEW_RATE_LIMITER` | Rate Limiting | 240/min per IP on `/preview` |
 | `ARCHIVE_RATE_LIMITER` | Rate Limiting | 10/min per IP on `/download-all` |
@@ -30,12 +29,10 @@ Rust Worker (`workers-rs`) for the same HTTP contract as the Axum deployment:
 | `ROBOHASH_BASE_URL` | secret | upstream renderer; set with `wrangler secret put`, never as a `[vars]` entry (a variable and a secret with the same name fail the deploy with Cloudflare 10053) |
 | `TTL_DAYS` | var | default retention, clamped 1..=7 |
 
-`wrangler.toml` uses the KV id created for the deployment account. On a new
-account, create your own and replace it. Before the first deploy:
+Before the first deploy:
 
 ```bash
 npx wrangler r2 bucket create avatar-avatars   # enable R2 in the dashboard first
-npx wrangler kv namespace create SESSIONS      # replace the id in wrangler.toml
 npx wrangler secret put ROBOHASH_BASE_URL      # renderer URL, e.g. https://robohash.org
 ```
 
@@ -55,10 +52,16 @@ Deploy: `npx wrangler deploy` (or `npm run deploy`). Local development:
   `{"error": "batch needs 100 subrequests but the invocation budget is 50"}`.
 - The ZIP never materialises: chunks come from R2 and the central directory is
   written last. Peak memory is one chunk.
-- The gallery reads one KV key per session (≤100 records), never a global index.
-- A failed index write retries after 50, 150 and 400 ms. After four attempts
-  the route answers `503` with `Retry-After: 1` and logs the error, so a burst
-  on one session never surfaces as a bare `500`.
+- The gallery lists one session prefix (≤100 objects) and reads each record from
+  the object metadata, never a global index.
+- A generate writes the PNG and nothing else. There is no second store to keep
+  in step, so a burst cannot exhaust a per-key write quota (KV Free allows 1,000
+  writes a day per account; the Worker previously wrote one index key per
+  generate and answered `503` once that quota was spent). A listing failure
+  answers `503` with `Retry-After: 1` and logs the error.
+- Objects written before the key change (`avatars/<id>.png`, no `record`
+  metadata) are not listed under any session; the cron still removes them at
+  their `expires_at`.
 
 ## Validation
 

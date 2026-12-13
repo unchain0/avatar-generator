@@ -36,6 +36,31 @@ pub const PREVIEW_MAX_SIZE: u32 = 1024;
 pub const PREVIEW_DEFAULT_SIZE: u32 = 300;
 pub const PREVIEW_SEED: &str = "avatar-preview";
 
+/// Object metadata keys: the record itself plus the two fields the cron needs
+/// to expire objects without parsing it.
+pub const META_RECORD: &str = "record";
+pub const META_EXPIRES_AT: &str = "expires_at";
+pub const META_SESSION: &str = "session";
+pub const META_BYTES: &str = "bytes";
+
+/// A session id becomes an R2 key prefix, so only characters that cannot
+/// change that prefix are accepted: hex and the uuid separator.
+pub fn valid_session(value: &str) -> bool {
+    (8..=64).contains(&value.len()) && value.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
+}
+
+/// Every object of a session lives under this listing prefix; the session view
+/// is one `list` on it, not a separate index document.
+pub fn session_prefix(session: &str) -> String {
+    format!("avatars/{session}/")
+}
+
+/// The object key for one avatar. The session is part of the key, so ownership
+/// is answered by the prefix and no per-object lookup document is needed.
+pub fn avatar_key(session: &str, id: &str) -> String {
+    format!("{}{id}.png", session_prefix(session))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RoboSet {
     #[serde(rename = "set1")]
@@ -292,6 +317,31 @@ impl AvatarRecord {
     pub fn is_live(&self, now: DateTime<Utc>) -> bool {
         self.expires_at > now
     }
+
+    /// Custom metadata written with the PNG. The record travels with the
+    /// object, so the session view is derived from R2 instead of a second
+    /// store that would have to be written on every generate.
+    pub fn metadata(&self) -> Option<std::collections::HashMap<String, String>> {
+        let record = serde_json::to_string(self).ok()?;
+        Some(std::collections::HashMap::from([
+            (META_RECORD.to_string(), record),
+            (
+                META_EXPIRES_AT.to_string(),
+                self.expires_at.timestamp().to_string(),
+            ),
+            (META_SESSION.to_string(), self.session_id.clone()),
+            (META_BYTES.to_string(), self.bytes.to_string()),
+        ]))
+    }
+
+    /// Reads a record back from object metadata. An object written by an older
+    /// version (no `record` entry) yields `None` and stays invisible instead of
+    /// failing the listing.
+    pub fn from_metadata(
+        metadata: &std::collections::HashMap<String, String>,
+    ) -> Option<AvatarRecord> {
+        serde_json::from_str(metadata.get(META_RECORD)?).ok()
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -300,14 +350,31 @@ pub struct GenerateResponse {
     pub avatars: Vec<AvatarView>,
 }
 
-/// The per-session index in KV. It is capped at `MAX_SESSION_AVATARS`, so a
-/// page load reads at most a hundred records, never a global index.
+/// The per-session view, derived from the PNG objects themselves. It is capped
+/// at `MAX_SESSION_AVATARS`, so a page load reads at most a hundred records,
+/// never a global index, and nothing else has to be written beside the PNG.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SessionIndex {
     pub records: Vec<AvatarRecord>,
 }
 
 impl SessionIndex {
+    /// Builds the view from what R2 lists under one session prefix: expired
+    /// records dropped, newest first.
+    pub fn from_records(records: Vec<AvatarRecord>, now: DateTime<Utc>) -> Self {
+        let mut index = Self { records };
+        index.prune(now);
+        index
+    }
+
+    /// Refuses a batch that would push the session over the cap, before any
+    /// render or write happens.
+    pub fn admit(&self, requested: u32) -> Result<(), AppError> {
+        if self.records.len() + requested as usize > MAX_SESSION_AVATARS {
+            return Err(AppError::SessionFull);
+        }
+        Ok(())
+    }
     pub fn live(&self, now: DateTime<Utc>) -> Vec<AvatarRecord> {
         let mut live: Vec<AvatarRecord> = self
             .records
@@ -701,5 +768,90 @@ mod tests {
         assert!(is_png(b"\x89PNG\r\n\x1a\nrest"));
         assert!(!is_png(b"<html>"));
         assert!(!is_png(b""));
+    }
+
+    fn record(seed: &str, session: &str, bytes: u64) -> AvatarRecord {
+        AvatarRecord::new(
+            seed.into(),
+            AvatarOptions {
+                set: RoboSet::Set2,
+                background: Background::Bg1,
+                size: 300,
+            },
+            session.into(),
+            1,
+            bytes,
+        )
+    }
+
+    #[test]
+    fn record_metadata_round_trips_through_r2() {
+        let original = record(
+            "0123456789abcdef",
+            "0f8fad5b-d9cb-469f-a165-70867728950e",
+            48123,
+        );
+        let metadata = original.metadata().expect("metadata");
+        assert_eq!(
+            metadata.get(META_SESSION).map(String::as_str),
+            Some(original.session_id.as_str())
+        );
+        assert_eq!(
+            metadata.get(META_EXPIRES_AT).map(String::as_str),
+            Some(original.expires_at.timestamp().to_string().as_str())
+        );
+        let parsed = AvatarRecord::from_metadata(&metadata).expect("record");
+        assert_eq!(parsed.id, original.id);
+        assert_eq!(parsed.seed, original.seed);
+        assert_eq!(parsed.options, original.options);
+        assert_eq!(parsed.session_id, original.session_id);
+        assert_eq!(parsed.bytes, 48123);
+        // The record travels as JSON with `ts_seconds`, so the round trip keeps
+        // whole seconds, which is the precision the view and the sort use.
+        assert_eq!(
+            parsed.created_at.timestamp(),
+            original.created_at.timestamp()
+        );
+        assert_eq!(
+            parsed.expires_at.timestamp(),
+            original.expires_at.timestamp()
+        );
+    }
+
+    #[test]
+    fn an_object_without_a_record_stays_out_of_the_session_view() {
+        let mut legacy = std::collections::HashMap::new();
+        legacy.insert("expires_at".to_string(), "1".to_string());
+        legacy.insert("session".to_string(), "0f8fad5b".to_string());
+        assert!(AvatarRecord::from_metadata(&legacy).is_none());
+    }
+
+    #[test]
+    fn object_keys_stay_inside_the_session_prefix() {
+        let session = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        assert_eq!(
+            avatar_key(session, "01931f4c-0000-7000-8000-000000000000"),
+            format!("avatars/{session}/01931f4c-0000-7000-8000-000000000000.png")
+        );
+        assert!(avatar_key(session, "01931f4c").starts_with(&session_prefix(session)));
+        for hostile in ["../", "a/b", "..", "", "0f8fad5b/../x", "0f8fad5b%2F.."] {
+            assert!(!valid_session(hostile), "{hostile}");
+        }
+        assert!(valid_session(session));
+        assert!(valid_session("0123456789abcdef"));
+    }
+
+    #[test]
+    fn a_session_admits_batches_until_the_cap() {
+        let now = Utc::now();
+        let mut index = SessionIndex::default();
+        assert!(index.admit(MAX_SESSION_AVATARS as u32).is_ok());
+        for i in 0..MAX_SESSION_AVATARS {
+            index.records.push(record(&format!("seed-{i}"), "s", 1));
+        }
+        assert!(index.admit(0).is_ok());
+        assert_eq!(index.admit(1), Err(AppError::SessionFull));
+        let built = SessionIndex::from_records(index.records.clone(), now);
+        assert_eq!(built.records.len(), MAX_SESSION_AVATARS);
     }
 }

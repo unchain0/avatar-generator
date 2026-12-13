@@ -138,6 +138,46 @@ mod tests {
         assert_eq!(budget.used(), 2);
     }
 
+    /// The committed deployment file is what the published Worker reads; the
+    /// code default only applies when the binding is absent. A file that
+    /// promises a paid budget on a Free account turns the typed 503 into a
+    /// platform failure in the middle of a batch, so the file is asserted here.
+    const WRANGLER_TOML: &str = include_str!("../wrangler.toml");
+
+    fn committed_binding(name: &str) -> Option<String> {
+        WRANGLER_TOML.lines().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            if key.trim() != name {
+                return None;
+            }
+            Some(value.trim().trim_matches('"').to_string())
+        })
+    }
+
+    #[test]
+    fn the_committed_binding_matches_the_free_plan() {
+        assert_eq!(FREE_MAX_SUBREQUESTS, 50);
+        let committed = committed_binding("MAX_SUBREQUESTS").expect(
+            "wrangler.toml must set MAX_SUBREQUESTS explicitly; the code default is the paid budget",
+        );
+        assert_eq!(parse_limit(Some(&committed)), FREE_MAX_SUBREQUESTS);
+
+        let mut budget = SubrequestBudget::new(parse_limit(Some(&committed)));
+        budget
+            .admit_batch(25)
+            .expect("a batch of 25 costs 50 subrequests");
+        assert_eq!(budget.used(), 50);
+
+        let error = SubrequestBudget::new(parse_limit(Some(&committed)))
+            .admit_batch(50)
+            .expect_err("a batch of 50 costs 100 subrequests");
+        assert_eq!(error.status(), 503);
+        assert_eq!(
+            error.to_string(),
+            "batch needs 100 subrequests but the invocation budget is 50"
+        );
+    }
+
     #[test]
     fn the_limit_and_concurrency_bindings_are_safe() {
         assert_eq!(parse_limit(None), DEFAULT_MAX_SUBREQUESTS);

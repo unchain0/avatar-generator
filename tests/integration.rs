@@ -294,7 +294,8 @@ async fn index_renders_gallery_markup() {
     assert!(html.contains(r#"id="stageArt""#));
     assert!(html.contains(r#"id="galleryTitle""#));
     assert!(html.contains("Nada salvo ainda"));
-    assert!(html.contains("Gerador de avatares RoboHash"));
+    assert!(html.contains("<h1>Gerador de avatares</h1>"));
+    assert!(html.contains("<span>Gerador de Avatares RoboHash</span>"));
     assert!(html.contains("class=\"foot\""));
 }
 
@@ -1316,12 +1317,12 @@ async fn quantity_label_states_the_allowed_range_in_both_languages() {
 
     let (_, _, html) = send(&app, get("/", None)).await;
     let html = String::from_utf8(html).unwrap();
-    assert!(html.contains(r#"<p class="hint" id="count-hint">1 a 50</p>"#));
+    assert!(html.contains(r#"<p class="sr" id="count-hint">1 a 50</p>"#));
     assert!(html.contains(r#"aria-describedby="count-hint""#));
 
     let (_, _, html) = send(&app, get("/", Some("lang=en"))).await;
     let html = String::from_utf8(html).unwrap();
-    assert!(html.contains(r#"<p class="hint" id="count-hint">1 to 50</p>"#));
+    assert!(html.contains(r#"<p class="sr" id="count-hint">1 to 50</p>"#));
     assert!(html.contains(r#"<nav class="lang" aria-label="Language">"#));
 }
 
@@ -1563,13 +1564,13 @@ async fn ttl_field_states_its_range_and_the_gallery_title_takes_focus() {
 
     let (_, _, body) = send(&app, get("/", None)).await;
     let html = String::from_utf8(body).unwrap();
-    assert!(html.contains(r#"<p class="hint" id="ttl-hint">1 a 7 dias</p>"#));
+    assert!(html.contains(r#"<p class="sr" id="ttl-hint">1 a 7 dias</p>"#));
     assert!(html.contains(r#"aria-describedby="ttl-hint""#));
     assert!(html.contains(r#"<h2 id="galleryTitle" tabindex="-1">"#));
 
     let (_, _, body) = send(&app, get("/", Some("lang=en"))).await;
     let html = String::from_utf8(body).unwrap();
-    assert!(html.contains(r#"<p class="hint" id="ttl-hint">1 to 7 days</p>"#));
+    assert!(html.contains(r#"<p class="sr" id="ttl-hint">1 to 7 days</p>"#));
 }
 
 #[tokio::test]

@@ -159,7 +159,7 @@ fn push_workspace(html: &mut String, texts: Texts, default_ttl: i64, max_ttl: i6
             "set",
             set.0.as_str(),
             set.1,
-            &format!("/preview?set={}&background=bg1&size=120", set.0.as_str()),
+            &format!("/preview?set={}&background=bg1&size=168", set.0.as_str()),
             pressed,
         );
     }
@@ -177,7 +177,7 @@ fn push_workspace(html: &mut String, texts: Texts, default_ttl: i64, max_ttl: i6
             background.as_str(),
             label,
             &format!(
-                "/preview?set=set1&background={}&size=120",
+                "/preview?set=set1&background={}&size=168",
                 background.as_str()
             ),
             background == Background::Bg1,
@@ -191,11 +191,15 @@ fn push_workspace(html: &mut String, texts: Texts, default_ttl: i64, max_ttl: i6
         "</label><input type=\"text\" id=\"seed\" name=\"seed\" maxlength=\"128\" placeholder=\"",
     );
     html.push_str(&escape_attr(texts.seed_placeholder));
-    html.push_str("\" autocomplete=\"off\"/></div>");
+    html.push_str("\" autocomplete=\"off\"/><p class=\"note\">");
+    html.push_str(&escape_text(texts.seed_note));
+    html.push_str("</p></div>");
 
     html.push_str("<div class=\"field\"><label for=\"count\">");
     html.push_str(&escape_text(texts.count_label));
-    html.push_str("</label><p class=\"hint\" id=\"count-hint\">");
+    html.push_str(" (1–");
+    html.push_str(&FREE_MAX_BATCH.to_string());
+    html.push_str(")</label><p class=\"sr\" id=\"count-hint\">");
     html.push_str(&escape_text(texts.count_hint));
     html.push_str("</p><input type=\"number\" id=\"count\" name=\"count\" min=\"1\" max=\"");
     html.push_str(&FREE_MAX_BATCH.to_string());
@@ -215,7 +219,7 @@ fn push_workspace(html: &mut String, texts: Texts, default_ttl: i64, max_ttl: i6
 
     html.push_str("<div class=\"field\"><label for=\"ttl_days\">");
     html.push_str(&escape_text(texts.ttl_label));
-    html.push_str("</label><p class=\"hint\" id=\"ttl-hint\">");
+    html.push_str("</label><p class=\"sr\" id=\"ttl-hint\">");
     html.push_str(&escape_text(texts.ttl_hint));
     html.push_str("</p><input type=\"number\" id=\"ttl_days\" name=\"ttl_days\" min=\"1\" max=\"");
     html.push_str(&max_ttl.to_string());
@@ -229,21 +233,21 @@ fn push_workspace(html: &mut String, texts: Texts, default_ttl: i64, max_ttl: i6
         "<div class=\"submit\"><button type=\"submit\" id=\"generateBtn\" class=\"primary\">",
     );
     html.push_str(&escape_text(texts.generate_btn));
-    html.push_str("</button><span>");
-    html.push_str(&escape_text(texts.seed_note));
-    html.push_str("</span></div></form>");
+    html.push_str("</button></div></form>");
 
     html.push_str("<div class=\"stage\"><div class=\"stage-head\"><span>");
     html.push_str(&escape_text(texts.preview_label));
     html.push_str("</span><span><span class=\"sr\">");
     html.push_str(&escape_text(texts.size_label));
-    html.push_str(" </span><span id=\"previewSize\">50 × 50</span></span></div>");
+    html.push_str(" </span><span id=\"previewSize\">50 × 50 px</span></span></div>");
     html.push_str("<div class=\"stage-art\" id=\"stageArt\" aria-busy=\"true\">");
     html.push_str(
-        "<img id=\"currentPreview\" src=\"/preview?set=set1&background=bg1&size=300\" alt=\"",
+        "<img id=\"currentPreview\" src=\"/preview?set=set1&background=bg1&size=848\" alt=\"",
     );
     html.push_str(&escape_attr(texts.avatar_alt));
-    html.push_str("\" width=\"300\" height=\"300\" fetchpriority=\"high\"/>");
+    html.push_str(
+        "\" width=\"848\" height=\"848\" sizes=\"(min-width: 861px) 424px, 100vw\" fetchpriority=\"high\"/>",
+    );
     html.push_str("<div class=\"fallback\"><img src=\"/static/favicon.svg\" alt=\"\" width=\"40\" height=\"40\"/><span>");
     html.push_str(&escape_text(texts.preview_unavailable));
     html.push_str("</span></div></div></div></section>");
@@ -273,7 +277,7 @@ fn push_tile(
     }
     html.push_str("/><span>");
     html.push_str(&escape_text(label));
-    html.push_str("</span></button>");
+    html.push_str("</span><svg class=\"tick\" aria-hidden=\"true\" width=\"14\" height=\"14\" viewBox=\"0 0 16 16\"><path d=\"M3 8.5l3.2 3.2L13 5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button>");
 }
 
 fn push_collection(html: &mut String, texts: Texts, avatars: &[AvatarView]) {

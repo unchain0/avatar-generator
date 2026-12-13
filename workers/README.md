@@ -30,11 +30,12 @@ Rust Worker (`workers-rs`) for the same HTTP contract as the Axum deployment:
 | `ROBOHASH_BASE_URL` | var | upstream renderer |
 | `TTL_DAYS` | var | default retention, clamped 1..=7 |
 
-`wrangler.toml` has a placeholder KV id. Before the first deploy:
+`wrangler.toml` uses the KV id created for the deployment account. On a new
+account, create your own and replace it. Before the first deploy:
 
 ```bash
-npx wrangler r2 bucket create avatar-avatars
-npx wrangler kv namespace create SESSIONS   # copy the id into wrangler.toml
+npx wrangler r2 bucket create avatar-avatars   # enable R2 in the dashboard first
+npx wrangler kv namespace create SESSIONS      # replace the id in wrangler.toml
 npx wrangler secret list                    # no secret is required today
 ```
 

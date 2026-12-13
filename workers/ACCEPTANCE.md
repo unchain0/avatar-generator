@@ -8,9 +8,17 @@ publicada do Worker, em aba limpa, com evidência; item não executado é
 ## Estado
 
 Nenhum item foi executado na URL publicada: o Worker ainda não foi implantado.
-Todos os 36 estão **BLOCKED** por falta de implantação, e a causa é a mesma: não
-há token/ID da conta Cloudflare neste ambiente. O que foi provado localmente
-está na seção *Evidência local*, que não substitui a execução na URL.
+Todos os 36 estão **BLOCKED**. O token da conta foi validado em 13/12/2026 e a
+KV `SESSIONS` foi criada (`962011bdfb7b4888b07e8a638ca89c7c`), mas a conta está
+no plano Workers Free e o R2 não está habilitado: `wrangler r2 bucket create`
+falha com `Please enable R2 through the Cloudflare Dashboard` (código 10042), e
+habilitar R2 é um passo de painel/conta. Sem bucket não há geração. O que foi
+provado localmente está na seção *Evidência local*, que não substitui a
+execução na URL.
+
+Conta de destino: `839e08c476ea2fb576b88a2f69545a4b` (subdomínio
+`cloudflare-0m09l`), zona `unchain0.com` ativa. Nenhuma rota foi
+anexada e o DNS de `avatar.unchain0.com` continua no VPS.
 
 Pré-condição de plano: Workers Paid (US$ 5/mês). No Free, o teto é 50
 subrequests por invocação e um lote de 50 custa 100 (50 buscas + 50 escritas no

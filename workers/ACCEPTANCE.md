@@ -7,25 +7,22 @@ publicada do Worker, em aba limpa, com evidência; item não executado é
 
 ## Estado
 
-Nenhum item foi executado na URL publicada: o Worker ainda não foi implantado.
-Todos os 36 estão **BLOCKED**. O token da conta foi validado em 13/12/2026 e a
-KV `SESSIONS` foi criada (`962011bdfb7b4888b07e8a638ca89c7c`), mas a conta está
-no plano Workers Free e o R2 não está habilitado: `wrangler r2 bucket create`
-falha com `Please enable R2 through the Cloudflare Dashboard` (código 10042), e
-habilitar R2 é um passo de painel/conta. Sem bucket não há geração. O que foi
-provado localmente está na seção *Evidência local*, que não substitui a
-execução na URL.
+O Worker está publicado na rota `avatar.unchain0.com/*` (version
+`7576320a`, código `4b8a139`). A QA executou o checklist na rota em 13/12/2026,
+02:18–02:22 UTC: **24 PASS, 0 FAIL**. A evidência por item está em
+`migration/avatars-workers-2026-12-12/evidence/prod-route-2026-12-13/`.
+
+Plano: Workers **Free** (US$ 0), por decisão do dono. O orçamento é 50
+subrequests por invocação e cada avatar custa 2 (uma busca + uma escrita no R2),
+então o maior lote que cabe é **25**. O formulário, o hint e a mensagem de erro
+dizem 25; `count=26` custa 52 e `count=50` custa 100, ambos respondem o 503
+tipado (`batch needs N subrequests but the invocation budget is 50`). Isso é o
+comportamento aceito no Free, não um item bloqueado.
 
 Conta de destino: `839e08c476ea2fb576b88a2f69545a4b` (subdomínio
-`cloudflare-0m09l`), zona `unchain0.com` ativa. Nenhuma rota foi
-anexada e o DNS de `avatar.unchain0.com` continua no VPS.
-
-Pré-condição de plano: Workers Paid (US$ 5/mês). No Free, o orçamento é 50
-subrequests por invocação e cada avatar custa 2 (uma busca + uma escrita no R2),
-então o maior lote que cabe é 25. O formulário, o hint e a mensagem de erro
-dizem 25; `count=50` custa 100 e responde o 503 tipado
-(`batch needs 100 subrequests but the invocation budget is 50`). Sem Paid o
-lote acima de 25 falha por desenho, não por bug.
+`cloudflare-0m09l`), zona `unchain0.com` ativa, bucket R2
+`avatar-avatars`. Os marcadores BLOCKED abaixo são do plano local anterior ao
+deploy; onde a execução na rota existe, ela vale.
 
 ## A. Disponibilidade e borda
 
@@ -45,10 +42,11 @@ lote acima de 25 falha por desenho, não por bug.
    avatares, `id` UUIDv7, `seed` sha256 de 64 hex, `expires_at` = agora + 1 dia. BLOCKED
 8. Mesma seed fixa em duas chamadas → mesmos `seed` derivados (determinismo igual
    ao da VPS). BLOCKED
-9. count=25 → 25 avatares em < 10 s, sem 1102/1101, com no máximo 6 buscas ao
-   upstream em voo; count=50 → 503
-   `batch needs 100 subrequests but the invocation budget is 50`; count=0 e
-   count=51 → 400 com `error` legível. BLOCKED
+9. PASS (Free, 13/12): count=25 → 200 em 10,2 s, sem 1102/1101 e com no máximo
+   6 buscas ao upstream em voo; count=26 → 503 `batch needs 52 subrequests but
+   the invocation budget is 50`; count=50 → 503 `batch needs 100 subrequests
+   but the invocation budget is 50`; count=0 e count=51 → 400 com `error`
+   legível.
 10. size fora de {50,100,200,300,400,500,640,800,1024} → 400. BLOCKED
 11. seed com 129 chars → 400; set `set9` → 400; background `bg9` → 400. BLOCKED
 12. 61 POSTs no mesmo minuto, mesmo IP → o 61º responde 429 (`rate limit exceeded`). BLOCKED

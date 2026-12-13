@@ -306,6 +306,16 @@
         if (form.dataset.serverFn === "leptos") return;
         generate(event);
     });
+
+    // Same guard for the language buttons: the hydrated Leptos island owns
+    // them, and the plain page (no bundle) needs this handler.
+    document.querySelectorAll("nav.lang button[data-lang]").forEach(function (button) {
+        button.addEventListener("click", function () {
+            if (form.dataset.serverFn === "leptos") return;
+            document.cookie = "lang=" + button.dataset.lang + "; Path=/; Max-Age=31536000; SameSite=Lax";
+            window.location.reload();
+        });
+    });
     downloadAllBtn.addEventListener("click", downloadArchive);
     clearAllBtn.addEventListener("click", clearAll);
     gallery.addEventListener("click", function (event) {

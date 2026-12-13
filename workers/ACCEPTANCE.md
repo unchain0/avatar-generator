@@ -101,6 +101,8 @@ R2); sem Paid o item 9 falha por desenho, não por bug.
 | ZIP | buffer inteiro em memória | stream: cabeçalho, chunks do R2, descritor, diretório central no fim | itens 18 e 33; nunca `arrayBuffer` do arquivo inteiro |
 | Hidratação | bundle Leptos em `/pkg` + `hydrate.js` | HTML do servidor + `app.js`; sem bundle | Leptos SSR exige runtime nativo/Axum, incompatível com wasm32 do Worker |
 | Concorrência | semáforo de 10 | ondas de no máximo 6, teto fixo no código e binding que só reduz | limite documentado de 6 conexões por invocação |
+| CSP | `script-src 'self'` na VPS | mesmo valor; o `'wasm-unsafe-eval'` que o Axum usa para o bundle Leptos saiu | a página do Worker não instancia wasm, e o valor publicado é o da VPS |
+| Idioma | `app.js` da VPS trata os botões PT/EN | o mesmo handler voltou ao `app.js` do repositório, guardado por `data-server-fn` | sem bundle Leptos, o botão de idioma ficaria morto no Worker |
 
 ## Evidência local (não substitui a URL publicada)
 
@@ -122,35 +124,54 @@ R2); sem Paid o item 9 falha por desenho, não por bug.
 
 ## Execução local (wrangler dev, 13/12/2026)
 
-Ambiente: Wrangler 4.173.1, workerd local, R2/KV/Rate Limiting em modo local,
-upstream falso servindo um PNG de 789 bytes em `127.0.0.1:18099`. Isto é
-execução real do Worker, mas **não** é a URL publicada; os itens continuam
-BLOCKED até a implantação.
+Ambiente: Wrangler 4.173.1 + workerd local, R2/KV/Rate Limiting locais. Dois
+upstreams, ambos fora do Worker: o espelho `avatar-robohash` da VPS
+(`127.0.0.1:18081`, ~3,8 s por render) atrás de um proxy que conta requisições
+em voo (`:18082`), e um PNG instantâneo (`:18083`) só para medir o custo do
+próprio Worker. `https://robohash.org` respondeu `502` (Cloudflare) de 00:20 a
+00:29 UTC deste host para qualquer caminho, enquanto o espelho respondia
+`200 image/png`; a build publicada continua apontando para
+`https://robohash.org`. Isto é execução real do Worker, mas **não** é a URL
+publicada: os itens continuam BLOCKED até a implantação.
+
+Contrato da QA (`contract.sh`): light `PASS 20/20`; heavy `PASS 21, FAIL 1`, e o
+único FAIL foi a suposição do harness de que o primeiro membro do ZIP é o
+primeiro id do último `/generate`. Com 54 avatares na sessão o ZIP vem do mais
+novo para o mais antigo, igual à VPS (conferido em produção: 2 ids, ZIP
+invertido). Conferência própria: 100 membros, cada sha256 igual ao
+`GET /avatar/<id>` correspondente.
 
 | Item | Resultado local |
 | --- | --- |
 | 1 | `200`, corpo `ok` |
-| 2 | `200 text/html; charset=utf-8`; CSP, HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` presentes |
-| 3 | `Set-Cookie: avatar_session_id=...; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800` |
-| 4 | sha256 de `app.js` e `style.css` igual ao repositório |
-| 5 | `200 image/x-icon` |
-| 7 | `count=3` → 3 UUIDv7; seed de 64 hex igual ao vetor fixado; `expires_at` = +1 dia |
-| 8 | derivação fixada pelo teste `derive_seed_matches_the_axum_deployment` |
-| 9 | `count=50` → 50 avatares; pico de 6 requisições em voo medido no upstream; lote completo em ~1,5 s local, incluindo o `curl` |
+| 2 | `200 text/html; charset=utf-8`; CSP agora idêntico ao da VPS (`script-src 'self'`), HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` |
+| 3 | `Set-Cookie: avatar_session_id=...; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=604800` (a lista diz 6048; o valor real da VPS é 604800) |
+| 4 | `style.css` sha256 igual à VPS; `app.js` com o handler de idioma acrescentado |
+| 5 | `200 image/x-icon` e `200 image/svg+xml` |
+| 6 | 0 assets externos no HTML |
+| 7 | `count=3` → 3 UUIDv7; seed de 64 hex; `expires_at` = agora + 1 dia |
+| 8 | mesma seed fixa em duas chamadas → mesmo seed derivado |
+| 9 | `count=50` → 50 avatares; pico de 6 requisições em voo medido no upstream; **0,67 s** com upstream instantâneo; 31,8 s contra o espelho, cujo render leva 3,8 s; sem 1102/1101 |
 | 10, 11 | `400` com as mesmas mensagens da VPS (size, set9, bg9, seed 129, count 0/51) |
-| 12 | 60 unidades no minuto → 429 `rate limit exceeded` na seguinte |
-| 13 | 100 avatares na sessão; o 101º → `400 session would exceed the maximum avatar cap` |
+| 12 | 429 na 61ª geração do minuto (3 anteriores + 58ª da série) |
+| 13 | 54 avatares na sessão; lote de 50 → `400` com a mensagem de limite |
 | 14 | HTML com 3 cards, mais recente primeiro |
-| 15, 16 | `200 image/png` com `Cache-Control: immutable`; outra sessão → `404` |
-| 17, 18 | download com `attachment`; ZIP válido (`unzip -t`, 3 PNGs, bytes iguais) |
-| 19, 20 | delete → `{"success":true}`, segunda chamada `404`; clear → galeria vazia e `removed` correto |
-| 21 | prévia `200 image/png`; segunda chamada com bytes idênticos (cache no R2) |
-| 22 | cron local responde `200` sem erro; vencimento real não foi forçado |
-| 24 | sem erro no log do `wrangler dev` durante a execução |
-| 33 | ZIP de 50 entradas montado em stream; teto de chunk provado no teste nativo |
-| Orçamento | com `MAX_SUBREQUESTS=50`: `count=50` → `503 {"error":"batch needs 100 subrequests but the invocation budget is 50"}`; `count=10` → `200` |
+| 15, 16 | `200 image/png` 23.883 B `Cache-Control: immutable`; outra sessão → `404` |
+| 17, 18 | download com `attachment` e os mesmos bytes; ZIP válido com 100 membros, cada um idêntico ao individual |
+| 19, 20 | delete `200`, segunda chamada `404`, card some; clear `200`, HTML sem cards |
+| 21 | prévia `200 image/png`; segunda chamada em 0,014 s sem tocar o upstream (cache no R2) |
+| 22 | objeto com `expires_at` forçado para o passado → cron `/cdn-cgi/local/scheduled` `200` → `GET /avatar/<id>` `404` e linha removida do R2; o objeto vivo continua `200` |
+| 23 | `wrangler dev` parado e subido de novo, mesmo cookie: 2 cards e 2 GETs `200` (estado no KV/R2, não em memória) |
+| 24 | 62 linhas de log no `wrangler dev`: zero `500`, zero exceção não tratada |
+| 25 | screenshot 1365×768 em PT-BR, mesma estrutura do `baseline-vps/root.png` |
+| 26 | botão Gerar → 3 cards, status "Avatares gerados.", `window.__errs` vazio |
+| 27 | Excluir com confirm → 2 cards, status "Avatar excluído."; Limpar tudo coberto pelo item 20 do contrato |
+| 28 | Baixar ZIP → `avatars.zip` 18.951 B, `unzip -t` ok, 3 PNGs |
+| 29 | EN → `lang=en`, "RoboHash avatar generator", persiste após reload; voltar para PT funciona |
+| 30 | 3 paradas de Tab até Gerar, Enter → `POST /generate` `200`; axe 4.10.2 → 2 violações `label-content-name-mismatch` nos botões PT/EN, **idênticas na VPS** (pré-existente; o item não passa em nenhuma das duas superfícies) |
+| 31 | 320 px: `scrollWidth` 320, sem overflow horizontal |
+| 33 | stream provado no teste nativo; ZIP de 100 MiB não executado |
 
-Não executados localmente: 6 (só há assets locais), 23 (reciclagem de isolate),
-25-31 (navegador, teclado, axe, 320 px), 32 (TTFB de fora), 34-35 (DNS e
-rollback), 36 (CI ainda não rodou) e o ZIP de 100 MiB (a execução usou 50
-arquivos pequenos).
+Não executados: 6 (só assets locais), 32 (TTFB de fora), 34-35 (DNS e
+rollback), 36 (o push não foi verificado: `gh` não está instalado e não há
+token) e o ZIP de 100 MiB.

@@ -58,7 +58,8 @@ Deploy: `npx wrangler deploy` (or `npm run deploy`). Local development:
   in step, so a burst cannot exhaust a per-key write quota (KV Free allows 1,000
   writes a day per account; the Worker previously wrote one index key per
   generate and answered `503` once that quota was spent). A listing failure
-  answers `503` with `Retry-After: 1` and logs the error.
+  answers `503` with `Retry-After: 1` and logs the error. A `[[kv_namespaces]]`
+  entry coming back to `wrangler.toml` fails `cargo test`.
 - Objects written before the key change (`avatars/<id>.png`, no `record`
   metadata) are not listed under any session; the cron still removes them at
   their `expires_at`.

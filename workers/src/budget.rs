@@ -201,6 +201,22 @@ mod tests {
         );
     }
 
+    /// State lives in R2 only: the PNG plus its session record in the object
+    /// metadata. A KV binding brings back the per-key write quota that answered
+    /// `503` once 1,000 puts were spent in a day, so the committed file must not
+    /// declare one again.
+    #[test]
+    fn the_state_store_is_r2_without_a_kv_binding() {
+        assert!(
+            !WRANGLER_TOML.contains("kv_namespaces"),
+            "wrangler.toml must not declare kv_namespaces: state lives in R2 (KV Free allows 1,000 puts a day)"
+        );
+        assert!(
+            !WRANGLER_TOML.contains("\"SESSIONS\""),
+            "wrangler.toml must not bind SESSIONS: the session record lives in the R2 object metadata"
+        );
+    }
+
     #[test]
     fn the_limit_and_concurrency_bindings_are_safe() {
         assert_eq!(parse_limit(None), DEFAULT_MAX_SUBREQUESTS);

@@ -169,7 +169,7 @@ The root `Cargo.toml` is a virtual workspace. All Rust crates live under
 crates/avatar-generator/   Axum app: src/ (public API, entities, migrations, store), tests/
 crates/avatar-leptos/      Leptos SSR page, copy, generate server function
 crates/avatar-workers/     Cloudflare Workers deployment (own Cargo workspace)
-e2e/                       Rust browser and HTTP end-to-end tests
+crates/avatar-e2e/          Rust browser and HTTP end-to-end tests
 static/                    CSS, JS and favicons served under /static
 compose.yaml               PostgreSQL and the app for local development
 Makefile                   check, complexity, coverage, e2e targets
@@ -177,10 +177,10 @@ rust-toolchain.toml        Stable toolchain, rustfmt, Clippy and wasm32 target
 ```
 
 `crates/avatar-workers` keeps its own workspace because it builds for wasm32
-with `worker-build` and deploys with Wrangler. `e2e/` is also a separate
-workspace so its Chromium driver stays out of the application dependency
-graph. Both deployments use the shared `static/` directory; the Worker embeds
-it at build time. The Worker does not use PostgreSQL or SeaORM.
+with `worker-build` and deploys with Wrangler. `crates/avatar-e2e` is also a
+separate workspace so its Chromium driver stays out of the application
+dependency graph. Both deployments use the shared `static/` directory; the
+Worker embeds it at build time. The Worker does not use PostgreSQL or SeaORM.
 
 ## Development
 
@@ -216,7 +216,7 @@ layout and report false uncovered lines.
 
 `make e2e` builds the app and Leptos hydration bundle, starts the real server
 against PostgreSQL and a mock RoboHash upstream, runs the Rust browser and HTTP
-end-to-end flows in `e2e/`, and enforces 100% line coverage for `static/app.js`
+end-to-end flows in `crates/avatar-e2e/`, and enforces 100% line coverage for `static/app.js`
 and `static/hydrate.js`. `make coverage-all` runs both the Rust and browser
 coverage gates. The E2E suite requires PostgreSQL, `cargo-leptos`, and Chromium
 or Google Chrome; set `E2E_CHROME` to override the browser binary.

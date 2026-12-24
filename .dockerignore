@@ -16,4 +16,4 @@ crates/avatar-workers
 crates/avatar-generator/tests
 crates/avatar-leptos/tests
 compose.yaml
-e2e
+crates/avatar-e2e

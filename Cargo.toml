@@ -1,8 +1,8 @@
 [workspace]
 members = ["crates/avatar-generator", "crates/avatar-leptos"]
-# The Cloudflare Worker is its own workspace (wasm32 + worker-build) and lives
+# The Cloudflare Worker and the E2E harness are separate workspaces and live
 # in the same crates/ folder.
-exclude = ["crates/avatar-workers"]
+exclude = ["crates/avatar-workers", "crates/avatar-e2e"]
 default-members = ["crates/avatar-generator"]
 resolver = "2"
 

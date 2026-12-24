@@ -30,10 +30,11 @@ workspace and is excluded from the root one.
   cache, JSON error mapping and `utoipa`/`utoipa-axum` OpenAPI generation.
 - `crates/avatar-generator/src/tls.rs` installs the rustls aws-lc-rs provider
   with `X25519MLKEM768` preferred; `LICENSE` is the MITNC-1.0 license.
-- `e2e/` separate Rust workspace with the end-to-end suite against the real
-  server, PostgreSQL and a mock RoboHash upstream; it drives headless Chromium
-  over CDP and enforces 100% line coverage for `static/app.js` and
-  `static/hydrate.js`. `make e2e` builds the app and Leptos bundle first.
+- `crates/avatar-e2e/` separate Rust workspace with the end-to-end suite
+  against the real server, PostgreSQL and a mock RoboHash upstream; it drives
+  headless Chromium over CDP and enforces 100% line coverage for
+  `static/app.js` and `static/hydrate.js`. `make e2e` builds the app and
+  Leptos bundle first.
 - `crates/avatar-generator/src/models.rs` pure validation, limits and view
   models.
 - `crates/avatar-generator/src/store.rs` PostgreSQL store through SeaORM;
@@ -134,7 +135,7 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
   before the change.
 - Tests connect to `DATABASE_URL` and create a unique schema per test, so point
   them at a disposable database.
-- E2E tests live in `e2e/tests` and drive the real binary through headless
+- E2E tests live in `crates/avatar-e2e/tests` and drive the real binary through headless
   Chromium over CDP; `make e2e` enforces 100% line coverage of `static/app.js`
   and `static/hydrate.js`. The Cloudflare Worker remains a separate workspace
   and check ladder.

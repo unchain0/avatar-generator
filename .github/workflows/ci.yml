@@ -68,7 +68,7 @@ jobs:
               - 'crates/avatar-leptos/**'
               - 'static/**'
             e2e:
-              - 'e2e/**'
+              - 'crates/avatar-e2e/**'
               - 'static/**'
               - 'crates/avatar-generator/**'
               - 'crates/avatar-leptos/**'

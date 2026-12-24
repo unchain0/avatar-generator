@@ -1,6 +1,6 @@
 # Build output
 /target
-e2e/target/
+crates/avatar-e2e/target/
 **/*.rs.bk
 lcov.info
 

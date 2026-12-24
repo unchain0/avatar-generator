@@ -155,11 +155,12 @@ const HELPERS_JS: &str = r#"
 })();
 "#;
 
-/// Path to the repository root from the `e2e` crate.
+/// Path to the repository root containing the shared `static/` assets.
 pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("e2e crate has a parent directory")
+        .ancestors()
+        .find(|path| path.join("static/app.js").is_file())
+        .expect("repository root with static/app.js")
         .to_path_buf()
 }
 
@@ -192,14 +193,16 @@ impl TestServer {
         let site_root = std::env::var("E2E_LEPTOS_SITE_ROOT")
             .map(PathBuf::from)
             .unwrap_or_else(|_| root.join("target/site"));
-        let png =
-            std::fs::read(root.join("static/favicon-32.png")).context("read mock upstream PNG")?;
+        let png = std::fs::read(root.join("static/favicon-32.png"))
+            .context("read mock upstream PNG")
+            .expect("e2e step");
         let upstream_listener = TcpListener::bind("127.0.0.1:0")
             .await
-            .context("bind mock upstream")?;
-        let upstream_addr = upstream_listener.local_addr()?;
+            .context("bind mock upstream")
+            .expect("e2e step");
+        let upstream_addr = upstream_listener.local_addr().expect("e2e step");
         let upstream = tokio::spawn(serve_mock_upstream(upstream_listener, png));
-        let port = free_port().await?;
+        let port = free_port().await.expect("e2e step");
         let mut command = Command::new(&app_bin);
         command
             .env("PORT", port.to_string())
@@ -210,9 +213,14 @@ impl TestServer {
             .env("TRUSTED_PROXY_CIDRS", "")
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
-        let mut child = command.spawn().context("spawn avatar-generator")?;
+        let mut child = command
+            .spawn()
+            .context("spawn avatar-generator")
+            .expect("e2e step");
         let base_url = format!("http://127.0.0.1:{port}");
-        wait_for_health(&base_url, &mut child).await?;
+        wait_for_health(&base_url, &mut child)
+            .await
+            .expect("e2e step");
         Ok(Self {
             base_url,
             child,
@@ -229,7 +237,7 @@ impl Drop for TestServer {
 }
 
 async fn free_port() -> Result<u16> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("e2e step");
     Ok(listener.local_addr()?.port())
 }
 
@@ -294,8 +302,10 @@ pub struct BrowserHarness {
 impl BrowserHarness {
     /// Launch headless Chromium using `E2E_CHROME` or a system binary.
     pub async fn launch() -> Result<Self> {
-        let executable = find_browser()?;
-        let profile = tempfile::tempdir().context("create browser profile")?;
+        let executable = find_browser().expect("e2e step");
+        let profile = tempfile::tempdir()
+            .context("create browser profile")
+            .expect("e2e step");
         let config = BrowserConfig::builder()
             .chrome_executable(&executable)
             .no_sandbox()
@@ -305,10 +315,12 @@ impl BrowserHarness {
             .window_size(1280, 900)
             .arg("--disable-dev-shm-usage")
             .build()
-            .map_err(|error| anyhow!(error))?;
+            .map_err(|error| anyhow!(error))
+            .expect("e2e step");
         let (browser, mut handler) = Browser::launch(config)
             .await
-            .with_context(|| format!("launch browser at {}", executable.display()))?;
+            .with_context(|| format!("launch browser at {}", executable.display()))
+            .expect("e2e step");
         let handler = tokio::spawn(async move {
             while let Some(event) = handler.next().await {
                 if event.is_err() {
@@ -326,7 +338,11 @@ impl BrowserHarness {
     /// Close the browser and its handler task.
     pub async fn close(self) -> Result<()> {
         let mut browser = self.browser;
-        browser.close().await.context("close browser")?;
+        browser
+            .close()
+            .await
+            .context("close browser")
+            .expect("e2e step");
         let _ = self.handler.await;
         Ok(())
     }
@@ -388,13 +404,18 @@ impl PageSession {
         self.page
             .goto(url)
             .await
-            .with_context(|| format!("navigate to {url}"))?;
+            .with_context(|| format!("navigate to {url}"))
+            .expect("e2e step");
         wait_ready(&self.page).await
     }
 
     /// Reload the current document and wait for it to finish loading.
     pub async fn reload(&self) -> Result<()> {
-        self.page.reload().await.context("reload page")?;
+        self.page
+            .reload()
+            .await
+            .context("reload page")
+            .expect("e2e step");
         wait_ready(&self.page).await
     }
 
@@ -427,15 +448,20 @@ impl PageSession {
             .page
             .execute(TakePreciseCoverageParams::default())
             .await
-            .context("take V8 coverage")?;
+            .context("take V8 coverage")
+            .expect("e2e step");
         collector.record(&coverage.result.result)
     }
 
     /// Take final V8 coverage from this page, merge it, and close the page.
     pub async fn finish(self, collector: &mut CoverageCollector) -> Result<()> {
         self.request_task.abort();
-        self.capture(collector).await?;
-        self.page.close().await.context("close page")?;
+        self.capture(collector).await.expect("e2e step");
+        self.page
+            .close()
+            .await
+            .context("close page")
+            .expect("e2e step");
         Ok(())
     }
 }
@@ -447,20 +473,31 @@ pub async fn open_page(
     blocked_urls: &[&str],
     init_scripts: &[&str],
 ) -> Result<PageSession> {
-    browser.clear_cookies().await.context("clear cookies")?;
-    let page = browser.new_page("about:blank").await.context("new page")?;
+    browser
+        .clear_cookies()
+        .await
+        .context("clear cookies")
+        .expect("e2e step");
+    let page = browser
+        .new_page("about:blank")
+        .await
+        .context("new page")
+        .expect("e2e step");
     page.add_init_script(HELPERS_JS)
         .await
-        .context("install JS helpers")?;
+        .context("install JS helpers")
+        .expect("e2e step");
     for script in init_scripts {
         page.add_init_script(*script)
             .await
-            .context("install page init script")?;
+            .context("install page init script")
+            .expect("e2e step");
     }
     if !blocked_urls.is_empty() {
         page.execute(NetworkEnableParams::default())
             .await
-            .context("enable network domain")?;
+            .context("enable network domain")
+            .expect("e2e step");
         let patterns: Vec<BlockPattern> = blocked_urls
             .iter()
             .map(|pattern| BlockPattern::new(*pattern, true))
@@ -471,11 +508,13 @@ pub async fn open_page(
                 .build(),
         )
         .await
-        .context("block page URLs")?;
+        .context("block page URLs")
+        .expect("e2e step");
     }
     page.execute(ProfilerEnableParams::default())
         .await
-        .context("enable profiler")?;
+        .context("enable profiler")
+        .expect("e2e step");
     page.execute(
         StartPreciseCoverageParams::builder()
             .call_count(true)
@@ -483,13 +522,15 @@ pub async fn open_page(
             .build(),
     )
     .await
-    .context("start precise coverage")?;
+    .context("start precise coverage")
+    .expect("e2e step");
     let block_navigation = Arc::new(AtomicBool::new(false));
     let navigation_blocked = Arc::new(AtomicBool::new(false));
     let mut events = page
         .event_listener::<EventRequestPaused>()
         .await
-        .context("listen for request pauses")?;
+        .context("listen for request pauses")
+        .expect("e2e step");
     let listener_page = page.clone();
     let listener_block = Arc::clone(&block_navigation);
     let listener_blocked = Arc::clone(&navigation_blocked);
@@ -518,7 +559,7 @@ pub async fn open_page(
         navigation_blocked,
         request_task,
     };
-    session.goto(base_url).await?;
+    session.goto(base_url).await.expect("e2e step");
     Ok(session)
 }
 
@@ -556,7 +597,8 @@ pub async fn eval<T: serde::de::DeserializeOwned>(page: &Page, expression: &str)
     let result = page
         .evaluate(expression)
         .await
-        .with_context(|| format!("evaluate {expression}"))?;
+        .with_context(|| format!("evaluate {expression}"))
+        .expect("e2e step");
     result
         .into_value::<T>()
         .with_context(|| format!("deserialize {expression}"))
@@ -566,7 +608,8 @@ pub async fn eval<T: serde::de::DeserializeOwned>(page: &Page, expression: &str)
 pub async fn run_js(page: &Page, expression: &str) -> Result<()> {
     page.evaluate(expression)
         .await
-        .with_context(|| format!("run {expression}"))?;
+        .with_context(|| format!("run {expression}"))
+        .expect("e2e step");
     Ok(())
 }
 
@@ -701,21 +744,25 @@ pub async fn open_fallback_with(
     base_url: &str,
     init_scripts: &[&str],
 ) -> Result<PageSession> {
-    let session = open_page(browser, base_url, &["*://*:*/*hydrate.js*"], init_scripts).await?;
+    let session = open_page(browser, base_url, &["*://*:*/*hydrate.js*"], init_scripts)
+        .await
+        .expect("e2e step");
     wait_for(
         &session.page,
         "Boolean(document.getElementById('generateForm'))",
         Duration::from_secs(10),
         "generate form",
     )
-    .await?;
+    .await
+    .expect("e2e step");
     wait_for(
         &session.page,
         "__e2e.attr('#generateForm', 'data-server-fn') !== 'leptos'",
         Duration::from_secs(10),
         "fallback mode",
     )
-    .await?;
+    .await
+    .expect("e2e step");
     wait_attr(
         &session.page,
         "#stageArt",
@@ -723,7 +770,8 @@ pub async fn open_fallback_with(
         "false",
         Duration::from_secs(10),
     )
-    .await?;
+    .await
+    .expect("e2e step");
     Ok(session)
 }
 
@@ -734,7 +782,9 @@ pub async fn open_fallback(browser: &Browser, base_url: &str) -> Result<PageSess
 
 /// Open a page with the hydration bundle enabled.
 pub async fn open_hydrated(browser: &Browser, base_url: &str) -> Result<PageSession> {
-    let session = open_page(browser, base_url, &[], &[]).await?;
+    let session = open_page(browser, base_url, &[], &[])
+        .await
+        .expect("e2e step");
     wait_attr(
         &session.page,
         "#generateForm",
@@ -742,7 +792,8 @@ pub async fn open_hydrated(browser: &Browser, base_url: &str) -> Result<PageSess
         "leptos",
         Duration::from_secs(20),
     )
-    .await?;
+    .await
+    .expect("e2e step");
     Ok(session)
 }
 
@@ -820,7 +871,8 @@ impl Coverage {
         let mut targets = HashMap::new();
         for (url, path) in TARGETS {
             let source = std::fs::read_to_string(root.join(path))
-                .with_context(|| format!("read {path} for coverage"))?;
+                .with_context(|| format!("read {path} for coverage"))
+                .expect("e2e step");
             targets.insert(url, TargetCoverage::new(&source));
         }
         Ok(Self { targets })

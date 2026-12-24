@@ -1,0 +1,541 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Avatar Generator API",
+    "version": "1.0.0",
+    "description": "RoboHash-compatible avatar rendering with deterministic seeds, metadata, ETags and batch generation. Public endpoints under /api/v1 are sessionless and rate limited per client IP."
+  },
+  "paths": {
+    "/api/v1": {
+      "get": {
+        "operationId": "apiIndex",
+        "summary": "API index",
+        "responses": {
+          "200": {
+            "description": "Endpoint discovery document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "openapiDocument",
+        "summary": "OpenAPI 3.1 document",
+        "responses": {
+          "200": {
+            "description": "OpenAPI document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/avatars/{seed}": {
+      "get": {
+        "operationId": "renderAvatar",
+        "summary": "Render a deterministic PNG avatar",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Seed"
+          },
+          {
+            "name": "set",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "set1",
+                "set2",
+                "set3",
+                "set4",
+                "set5"
+              ],
+              "default": "set1"
+            }
+          },
+          {
+            "name": "bg",
+            "in": "query",
+            "description": "Background set; bgset and background are accepted aliases.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "bg1",
+                "bg2",
+                "none"
+              ],
+              "default": "none"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "description": "Square size in pixels, 16..=1024. Accepts N or NxN with equal sides.",
+            "schema": {
+              "type": "string",
+              "default": "300"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PNG avatar",
+            "headers": {
+              "ETag": {
+                "description": "Quoted SHA-256 of the PNG bytes",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Avatar-Sha256": {
+                "description": "Lowercase hex SHA-256 of the PNG bytes",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Avatar-Set": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Avatar-Background": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Avatar-Size": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "If-None-Match matched the current ETag"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Misconfigured"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamUnavailable"
+          },
+          "503": {
+            "$ref": "#/components/responses/RendererBusy"
+          }
+        }
+      }
+    },
+    "/api/v1/avatars/{seed}/metadata": {
+      "get": {
+        "operationId": "avatarMetadata",
+        "summary": "Render an avatar and return its metadata",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Seed"
+          },
+          {
+            "name": "set",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "set1",
+                "set2",
+                "set3",
+                "set4",
+                "set5"
+              ],
+              "default": "set1"
+            }
+          },
+          {
+            "name": "bg",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "bg1",
+                "bg2",
+                "none"
+              ],
+              "default": "none"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "300"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Avatar metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Metadata"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Misconfigured"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamUnavailable"
+          },
+          "503": {
+            "$ref": "#/components/responses/RendererBusy"
+          }
+        }
+      }
+    },
+    "/api/v1/batches": {
+      "post": {
+        "operationId": "renderBatch",
+        "summary": "Render a deterministic batch of avatars",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rendered batch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Misconfigured"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamUnavailable"
+          },
+          "503": {
+            "$ref": "#/components/responses/RendererBusy"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Seed": {
+        "name": "seed",
+        "in": "path",
+        "required": true,
+        "description": "Seed string, 1..=128 characters after trimming",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error",
+          "code"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        }
+      },
+      "Metadata": {
+        "type": "object",
+        "required": [
+          "seed",
+          "set",
+          "background",
+          "size",
+          "width",
+          "height",
+          "content_type",
+          "bytes",
+          "sha256",
+          "etag",
+          "url"
+        ],
+        "properties": {
+          "seed": {
+            "type": "string"
+          },
+          "set": {
+            "type": "string"
+          },
+          "background": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "etag": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "BatchRequest": {
+        "type": "object",
+        "properties": {
+          "seed": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Base seed; omitted or blank generates a random UUID v7 base"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 1
+          },
+          "set": {
+            "type": "string",
+            "enum": [
+              "set1",
+              "set2",
+              "set3",
+              "set4",
+              "set5"
+            ],
+            "default": "set1"
+          },
+          "background": {
+            "type": "string",
+            "enum": [
+              "bg1",
+              "bg2",
+              "none"
+            ],
+            "default": "none"
+          },
+          "size": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 16,
+                "maximum": 1024
+              },
+              {
+                "type": "string",
+                "description": "N or NxN with equal sides"
+              }
+            ],
+            "default": 300
+          }
+        }
+      },
+      "BatchAvatar": {
+        "type": "object",
+        "required": [
+          "index",
+          "seed",
+          "url",
+          "metadata_url",
+          "sha256",
+          "etag",
+          "bytes",
+          "width",
+          "height"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "seed": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "metadata_url": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "etag": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          }
+        }
+      },
+      "BatchResponse": {
+        "type": "object",
+        "required": [
+          "base_seed",
+          "count",
+          "set",
+          "background",
+          "size",
+          "avatars"
+        ],
+        "properties": {
+          "base_seed": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "set": {
+            "type": "string"
+          },
+          "background": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "avatars": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BatchAvatar"
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Invalid input",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Rate limit exceeded; Retry-After is 60 seconds",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Misconfigured": {
+        "description": "Renderer configuration is invalid",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "UpstreamUnavailable": {
+        "description": "RoboHash upstream failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RendererBusy": {
+        "description": "Renderer concurrency limit is closed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  }
+}

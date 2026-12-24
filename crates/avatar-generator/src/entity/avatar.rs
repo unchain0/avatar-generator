@@ -30,6 +30,7 @@ pub struct Model {
 /// No relations are declared on the metadata entity; the image table is
 /// queried by primary key and removed by the database cascade.
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+#[allow(clippy::empty_enums)] // SeaORM requires the empty enum when there are no relations.
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}

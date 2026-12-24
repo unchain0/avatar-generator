@@ -15,6 +15,7 @@ pub struct Model {
 
 /// No relations are declared; images are read and written by avatar id.
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+#[allow(clippy::empty_enums)] // SeaORM requires the empty enum when there are no relations.
 pub enum Relation {}
 
 impl ActiveModelBehavior for ActiveModel {}

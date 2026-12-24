@@ -51,6 +51,8 @@ workspace and is excluded from the root one.
   the bindings, `crates/avatar-workers/ACCEPTANCE.md` the checklist and its
   divergences. Its checks are separate from this ladder.
 - `static/` shared by the app and the Worker build and served as-is.
+- `rust-toolchain.toml` pins the stable Rust toolchain, rustfmt, Clippy and
+  the wasm32 target.
 - `Makefile` has `check` (complexity, format, Clippy, tests), `complexity`
   (cyclomatic limit via `rust-code-analysis-cli`), `coverage` (100% Rust line
   gate), `e2e` (Playwright plus 100% JS line gate) and `coverage-all` (both).
@@ -76,6 +78,8 @@ Tests and coverage need PostgreSQL: `docker compose up -d db` and
    on any `DA:<line>,0` outside `src/main.rs` and `/registry/`. `make check`
    runs 1 to 4. E2E: `make e2e` requires PostgreSQL, `cargo-leptos`, Node.js
    18+ and Chromium; `make coverage-all` runs Rust and E2E coverage gates.
+   After switching Rust toolchains, remove `target/llvm-cov-target` first;
+   `cargo-llvm-cov` 0.9.1 can mix binaries from the old cargo build layout.
 
 Clippy's `all`, `pedantic`, `nursery` and `cargo` groups are denied in
 `Cargo.toml` for both workspaces. Refactor the finding instead of adding an

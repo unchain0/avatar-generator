@@ -6,8 +6,8 @@ use crate::models::{AvatarOptions, AvatarRecord, Background, RoboSet};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
-    Statement, TransactionTrait,
+    DatabaseTransaction, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QueryResult,
+    Set, Statement, TransactionTrait,
 };
 use sea_orm_migration::MigratorTrait;
 use std::collections::HashMap;
@@ -86,8 +86,12 @@ async fn live_totals<C: ConnectionTrait>(
     let row = connection
         .query_one_raw(statement)
         .await
-        .map_err(db_error)?
-        .ok_or_else(|| io::Error::other("aggregate query returned no row"))?;
+        .map_err(db_error)?;
+    live_totals_from_row(row)
+}
+
+fn live_totals_from_row(row: Option<QueryResult>) -> io::Result<(u64, u64)> {
+    let row = row.ok_or_else(|| io::Error::other("aggregate query returned no row"))?;
     let count: i64 = row.try_get("", "count").map_err(db_error)?;
     let total: i64 = row.try_get("", "total").map_err(db_error)?;
     Ok((
@@ -480,6 +484,14 @@ mod tests {
             session_id: session.to_string(),
             bytes: 0,
         }
+    }
+
+    #[test]
+    fn live_totals_rejects_a_missing_row() {
+        let error = live_totals_from_row(None).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("aggregate query returned no row"));
     }
 
     #[tokio::test]

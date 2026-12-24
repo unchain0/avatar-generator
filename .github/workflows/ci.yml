@@ -46,6 +46,7 @@ jobs:
               - 'Cargo.lock'
               - 'Makefile'
               - 'clippy.toml'
+              - 'rust-toolchain.toml'
               - 'crates/avatar-generator/**'
               - 'crates/avatar-leptos/**'
               - 'static/**'
@@ -53,6 +54,7 @@ jobs:
             leptos:
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'rust-toolchain.toml'
               - 'crates/avatar-leptos/**'
               - '.github/workflows/**'
             workers:
@@ -60,12 +62,14 @@ jobs:
               - 'static/**'
               - 'Makefile'
               - 'clippy.toml'
+              - 'rust-toolchain.toml'
               - '.github/workflows/**'
             docker:
               - 'Dockerfile'
               - '.dockerignore'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - 'rust-toolchain.toml'
               - 'crates/avatar-generator/**'
               - 'crates/avatar-leptos/**'
               - 'static/**'
@@ -77,6 +81,7 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'Makefile'
+              - 'rust-toolchain.toml'
               - '.github/workflows/**'
 
   complexity:

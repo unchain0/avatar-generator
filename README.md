@@ -31,7 +31,7 @@ English (en).
 
 ## Requirements
 
-- Rust 1.94 or newer.
+- Rust 1.100 or newer (stable, pinned by `rust-toolchain.toml`).
 - PostgreSQL 15 or newer reachable at runtime. Migrations apply when the
   store connects.
 - A RoboHash-compatible renderer reachable at runtime. `ROBOHASH_BASE_URL`
@@ -242,7 +242,10 @@ cargo leptos build -p avatar-leptos
 for both workspace crates. `make coverage` runs `cargo llvm-cov` for the app and for
 `avatar-leptos` and fails on any `DA:<line>,0` record outside the process
 entrypoints (`src/main.rs`) and third-party `/registry/` paths, so coverage
-stays at 100% of measured lines. CI enforces the same gate.
+stays at 100% of measured lines. CI enforces the same gate. After switching Rust
+toolchains, remove `target/llvm-cov-target` before running coverage;
+`cargo-llvm-cov` 0.9.1 can otherwise mix binaries from the old cargo build
+layout and report false uncovered lines.
 
 `make e2e` builds the app and Leptos hydration bundle, starts the real server
 against PostgreSQL and a mock RoboHash upstream, runs the Playwright browser

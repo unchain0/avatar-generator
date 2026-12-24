@@ -2,7 +2,7 @@
 name = "avatar-generator"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.94"
+rust-version = "1.100"
 description = "Self-hosted RoboHash avatar generator"
 publish = false
 license-file.workspace = true

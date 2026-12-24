@@ -2,6 +2,8 @@
 // The `#[server]` macro generates a browser-side async trait impl without an
 // await when the hydrate bundle is built; the lint only sees that expansion.
 #![cfg_attr(feature = "hydrate", allow(clippy::unused_async_trait_impl))]
+// Leptos' typed-builder macro emits an empty enum that newer Clippy flags.
+#![allow(clippy::empty_enums)]
 
 //! Leptos migration slice for the avatar app: static page rendered with SSR.
 
@@ -139,8 +141,7 @@ fn field_value(form: &web_sys::Element, name: &str) -> String {
     }
     field
         .dyn_into::<web_sys::HtmlInputElement>()
-        .map(|input| input.value())
-        .unwrap_or_default()
+        .map_or_default(|input| input.value())
 }
 
 #[cfg(feature = "hydrate")]

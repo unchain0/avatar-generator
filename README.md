@@ -3,12 +3,13 @@
 Self-hosted RoboHash avatar generator. Public deployment: <https://avatar.unchain0.com>
 
 It generates seeded robot avatars through a RoboHash-compatible renderer and
-serves them from your domain. The Axum server renders the gallery with Leptos
-SSR (`crates/avatar-leptos/`), hydrates it with the cargo-leptos bundle at
-`/pkg` when present, and persists avatar metadata and PNG bytes in PostgreSQL
-through SeaORM (`crates/avatar-generator/src/entity/` and `src/migration/`).
-There is no CDN asset. The interface ships in Portuguese (pt-BR, default) and
-English (en).
+serves them from your domain.
+
+The Axum server renders the gallery with Leptos SSR (`crates/avatar-leptos/`),
+hydrates it with the cargo-leptos bundle at `/pkg` when present, and persists
+avatar metadata and PNG bytes in PostgreSQL through SeaORM
+(`crates/avatar-generator/src/entity/` and `src/migration/`). There is no CDN
+asset. The interface ships in Portuguese (pt-BR, default) and English (en).
 
 ## Features
 
@@ -31,12 +32,17 @@ English (en).
 
 ## Requirements
 
+### Runtime
+
 - Rust 1.100 or newer (stable, pinned by `rust-toolchain.toml`).
 - PostgreSQL 15 or newer reachable at runtime. Migrations apply when the
   store connects.
 - A RoboHash-compatible renderer reachable at runtime. `ROBOHASH_BASE_URL`
   defaults to `https://robohash.org`; the official container
   `ghcr.io/e1ven/robohash` serves the same artwork on a private network.
+
+### Development and deployment tooling
+
 - Optional: `cargo-llvm-cov` for `make coverage`, and `cargo-leptos` 0.3.10
   with the `wasm32-unknown-unknown` target to rebuild the hydration bundle.
 - `rust-code-analysis-cli` for `make complexity` and `make check`; install
@@ -98,6 +104,8 @@ All settings come from the environment.
 
 JSON error responses use `{"error": "..."}`. `GET /` and `POST /generate` set
 the `avatar_session_id` cookie when it is missing.
+
+### Web and session endpoints
 
 | Method | Path | Description |
 | --- | --- | --- |
@@ -161,63 +169,17 @@ The root `Cargo.toml` is a virtual workspace. All Rust crates live under
 crates/avatar-generator/   Axum app: src/ (public API, entities, migrations, store), tests/
 crates/avatar-leptos/      Leptos SSR page, copy, generate server function
 crates/avatar-workers/     Cloudflare Workers deployment (own Cargo workspace)
+e2e/                       Playwright browser and HTTP API tests
 static/                    CSS, JS and favicons served under /static
 compose.yaml               PostgreSQL and the app for local development
+Makefile                   check, complexity, coverage, e2e targets
+rust-toolchain.toml        Stable toolchain, rustfmt, Clippy and wasm32 target
 ```
 
 `crates/avatar-workers` keeps its own workspace because it builds for wasm32
 with `worker-build` and deploys with Wrangler. Both deployments use the shared
 `static/` directory; the Worker embeds it at build time. The Worker does not
 use PostgreSQL or SeaORM.
-
-## Post-quantum cryptography
-
-Outbound TLS in the app uses rustls with the aws-lc-rs provider and
-`prefer-post-quantum`, so TLS 1.3 prefers the hybrid `X25519MLKEM768`
-key exchange (ML-KEM-768 plus X25519) for RoboHash upstream requests and
-PostgreSQL TLS connections. Older peers can still negotiate a classical
-fallback.
-
-TLS for the public listener is terminated outside this repository by the
-edge proxy (Caddy/Cloudflare). Enable and verify `X25519MLKEM768` there as
-well; the app's HTTP listener is plain HTTP behind that proxy. There is no
-application-level key exchange or at-rest encryption: PNGs and metadata are
-public, and SHA-256 is used for deterministic seed derivation.
-
-## License
-
-This project is licensed under the MIT + NO CLAUDE License (MITNC-1.0),
-SPDX `LicenseRef-MITNC-1.0`. See [LICENSE](LICENSE).
-
-## Docker
-
-```bash
-docker compose up --build
-```
-
-This starts PostgreSQL 17 and the app on <http://localhost:8080>; the app
-applies migrations on startup. To run the image separately, build it and pass
-`-e DATABASE_URL=...` pointing at a reachable PostgreSQL instance:
-
-```bash
-docker build -t avatar-generator .
-docker run --rm -p 8080:8080 -e DATABASE_URL="$DATABASE_URL" avatar-generator
-```
-
-The image builds with `cargo-chef`, runs as UID 10001, includes
-`ca-certificates` and exposes port `8080`.
-
-## Cloudflare Workers
-
-`crates/avatar-workers/` serves the UI and session HTTP contract on Cloudflare
-Workers with R2 for PNG bytes and session records, Rate Limiting bindings and a
-`*/10` cron for expiry. The `/api/v1` public API is served by the Axum app
-only. It sends upstream requests in waves of at most six and refuses a batch
-that does not fit `MAX_SUBREQUESTS` with a typed 503. Bindings, deploy
-steps and Free plan limits are in `crates/avatar-workers/README.md`. The QA
-checklist and the differences from the app are in
-`crates/avatar-workers/ACCEPTANCE.md`. The Worker uses R2 and does not use
-PostgreSQL or SeaORM.
 
 ## Development
 
@@ -238,14 +200,18 @@ cargo audit
 cargo leptos build -p avatar-leptos
 ```
 
+### Checks and coverage
+
 `make check` runs the complexity gate, format check, Clippy and the test suite
-for both workspace crates. `make coverage` runs `cargo llvm-cov` for the app and for
-`avatar-leptos` and fails on any `DA:<line>,0` record outside the process
+for both workspace crates. `make coverage` runs `cargo llvm-cov` for the app and
+for `avatar-leptos` and fails on any `DA:<line>,0` record outside the process
 entrypoints (`src/main.rs`) and third-party `/registry/` paths, so coverage
 stays at 100% of measured lines. CI enforces the same gate. After switching Rust
 toolchains, remove `target/llvm-cov-target` before running coverage;
 `cargo-llvm-cov` 0.9.1 can otherwise mix binaries from the old cargo build
 layout and report false uncovered lines.
+
+### Browser tests
 
 `make e2e` builds the app and Leptos hydration bundle, starts the real server
 against PostgreSQL and a mock RoboHash upstream, runs the Playwright browser
@@ -253,6 +219,8 @@ and HTTP API flows, and enforces 100% line coverage for `static/app.js` and
 `static/hydrate.js`. `make coverage-all` runs both the Rust and browser
 coverage gates. The E2E suite requires PostgreSQL, `cargo-leptos`, Node.js 18+
 and a Chromium binary.
+
+### Complexity and pre-commit
 
 `make complexity` runs `rust-code-analysis-cli` over every Rust source file
 under `crates/` and fails when any function exceeds cyclomatic complexity 10
@@ -267,12 +235,68 @@ commit. Enable it with `git config core.hooksPath .githooks`; if your machine
 already sets a global hooks path, call `make complexity` from that hook or
 merge the two.
 
+### CI and conventions
+
 Clippy enables the `all`, `pedantic`, `nursery` and `cargo` groups at deny
 level in `Cargo.toml`; `AGENTS.md` lists the repository conventions. CI also
 runs `cargo audit`, the Leptos wasm build and the Worker checks in
 `crates/avatar-workers/README.md`.
 
+### Tests
+
 Unit tests live beside the code under `#[cfg(test)]`. Integration tests drive
 the real Axum router against a `wiremock` fake upstream and a PostgreSQL
 database from `DATABASE_URL`; each test creates its own schema, so point the
 tests at a disposable database. Tests never call RoboHash.
+
+## Deployment
+
+### Docker
+
+```bash
+docker compose up --build
+```
+
+This starts PostgreSQL 17 and the app on <http://localhost:8080>; the app
+applies migrations on startup. To run the image separately, build it and pass
+`-e DATABASE_URL=...` pointing at a reachable PostgreSQL instance:
+
+```bash
+docker build -t avatar-generator .
+docker run --rm -p 8080:8080 -e DATABASE_URL="$DATABASE_URL" avatar-generator
+```
+
+The image builds with `cargo-chef`, runs as UID 10001, includes
+`ca-certificates` and exposes port `8080`.
+
+### Cloudflare Workers
+
+`crates/avatar-workers/` serves the UI and session HTTP contract on Cloudflare
+Workers with R2 for PNG bytes and session records, Rate Limiting bindings and a
+`*/10` cron for expiry. It sends upstream requests in waves of at most six and
+refuses a batch that does not fit `MAX_SUBREQUESTS` with a typed 503. The
+`/api/v1` public API is served by the Axum app only.
+
+Bindings, deploy steps and Free plan limits are in
+`crates/avatar-workers/README.md`. The QA checklist and the differences from
+the app are in `crates/avatar-workers/ACCEPTANCE.md`. The Worker does not use
+PostgreSQL or SeaORM.
+
+## Post-quantum cryptography
+
+Outbound TLS in the app uses rustls with the aws-lc-rs provider and
+`prefer-post-quantum`, so TLS 1.3 prefers the hybrid `X25519MLKEM768`
+key exchange (ML-KEM-768 plus X25519) for RoboHash upstream requests and
+PostgreSQL TLS connections. Older peers can still negotiate a classical
+fallback.
+
+TLS for the public listener is terminated outside this repository by the
+edge proxy (Caddy/Cloudflare). Enable and verify `X25519MLKEM768` there as
+well; the app's HTTP listener is plain HTTP behind that proxy. There is no
+application-level key exchange or at-rest encryption: PNGs and metadata are
+public, and SHA-256 is used for deterministic seed derivation.
+
+## License
+
+This project is licensed under the MIT + NO CLAUDE License (MITNC-1.0),
+SPDX `LicenseRef-MITNC-1.0`. See [LICENSE](LICENSE).

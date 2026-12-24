@@ -109,7 +109,7 @@ jobs:
       - uses: taiki-e/cache-cargo-install-action@v3
         with:
           tool: rust-code-analysis-cli@0.0.25
-      - uses: taiki-e/cache-cargo-install-action@v3
+      - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
       - name: Checks (complexity, format, Clippy, tests)
@@ -145,7 +145,7 @@ jobs:
         with:
           workspaces: . -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/cache-cargo-install-action@v3
+      - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov
       - name: Coverage (100% of measured lines)
@@ -180,7 +180,7 @@ jobs:
           workspaces: . -> target
           cache-directories: ~/.cache/cargo-leptos
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/cache-cargo-install-action@v3
+      - uses: taiki-e/install-action@v2
         with:
           tool: cargo-leptos@0.3.10
       - name: Rust end-to-end tests and JS coverage
@@ -207,7 +207,7 @@ jobs:
       - uses: taiki-e/cache-cargo-install-action@v3
         with:
           tool: rust-code-analysis-cli@0.0.25
-      - uses: taiki-e/cache-cargo-install-action@v3
+      - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
       - uses: taiki-e/cache-cargo-install-action@v3

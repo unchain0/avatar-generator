@@ -1,10 +1,18 @@
+# Build output and local state
 target
 data
+lcov.info
+
+# Repository metadata
 .git
 .github
-.cursor
 .gitignore
 .dockerignore
-README.md
+.editorconfig
 *.md
-tests
+
+# Not needed to build the app image
+crates/avatar-workers
+crates/avatar-generator/tests
+crates/avatar-leptos/tests
+compose.yaml

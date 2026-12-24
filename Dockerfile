@@ -23,11 +23,10 @@ COPY --from=builder /app/target/release/avatar-generator /usr/local/bin/avatar-g
 COPY --from=builder /app/static /app/static
 
 ENV PORT=8080 \
-    DATA_DIR=/data \
     STATIC_DIR=/app/static \
     RUST_LOG=info
 
-RUN mkdir -p /data && chown -R appuser:appuser /data /app
+RUN chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8080

@@ -126,6 +126,7 @@ where execution on the route exists, that execution takes precedence.
 | Concurrency | semaphore of 10 | waves of at most 6, fixed ceiling in the code and a binding that can only lower it | documented limit of 6 connections per invocation |
 | CSP | `script-src 'self'` on the VPS | same value; the `'wasm-unsafe-eval'` the Axum app uses for the Leptos bundle is gone | the Worker page instantiates no wasm, and the published value is the VPS one |
 | Language | VPS `app.js` handles the PT/EN buttons | the same handler came back to the repository `app.js`, guarded by `data-server-fn` | without the Leptos bundle, the language button would be dead on the Worker |
+| Public API | `/api/v1` index, OpenAPI document, avatar, metadata and batch endpoints | not exposed on this deployment | the API is implemented in the Axum app with its own cache and rate-limit contract; the Worker keeps the session UI contract |
 
 ## Local evidence (does not replace the published URL)
 

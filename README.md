@@ -19,6 +19,9 @@ English (en).
 - A gallery per browser session with single download, single delete, ZIP
   download and clear-all.
 - Server-side proxy and cache for generated avatars and live previews.
+- Public versioned API under `/api/v1`: RoboHash-compatible URLs, any square
+  size from 16 to 1024 px, SHA-256 metadata and ETags, deterministic batches
+  and an OpenAPI 3.1 document.
 - Per-batch expiry from 1 to 7 days, with cleanup every 10 minutes.
 - Per-IP rate limits, global avatar and storage caps, and an archive size cap.
 - PostgreSQL persistence through SeaORM migrations applied on startup.
@@ -75,6 +78,8 @@ All settings come from the environment.
 - Generation is limited to 60 units per minute per IP, with each requested
   avatar costing one unit. Previews are limited to 240 requests per minute per
   IP and `/download-all` to 10 requests per minute, one archive at a time.
+- The public API shares the 240 requests per minute preview budget per IP; a
+  batch costs its `count` in units before any avatar is rendered.
 - A ZIP archive is capped at 100 MiB. Upstream requests time out after 10
   seconds, with at most 10 in flight.
 - `ttl_days` must be 1 to 7. Expired avatars stop appearing immediately and
@@ -110,16 +115,43 @@ curl -c cookies.txt -X POST http://localhost:8080/generate \
 curl -b cookies.txt http://localhost:8080/
 ```
 
+### Public API
+
+The `/api/v1` endpoints are sessionless, deterministic and rate limited per
+client IP. Errors are JSON with `{"error": "...", "code": "..."}` and stable
+codes such as `invalid_size`, `invalid_seed`, `rate_limited`,
+`renderer_unavailable`, `renderer_busy` and `renderer_misconfigured`. The full
+contract is served at `GET /api/v1/openapi.json` and indexed at `GET /api/v1`.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/v1` | API index with links and endpoint list. |
+| `GET` | `/api/v1/openapi.json` | OpenAPI 3.1 document. |
+| `GET` | `/api/v1/avatars/{seed}` | PNG avatar. Query: `set` (`set1`..`set5`), `bg` (`bg1`, `bg2`, `none`; aliases `bgset`, `background`), `size` (16 to 1024, default 300; accepts `N` or `NxN` with equal sides). Headers: `ETag`, `Cache-Control`, `X-Avatar-Sha256`, `X-Avatar-Set`, `X-Avatar-Background`, `X-Avatar-Size`. Conditional `If-None-Match` returns `304`. |
+| `GET` | `/api/v1/avatars/{seed}/metadata` | Renders the avatar and returns JSON with `seed`, `set`, `background`, `size`, `width`, `height`, `content_type`, `bytes`, `sha256`, `etag` and canonical `url`. |
+| `POST` | `/api/v1/batches` | Deterministic batch. JSON body: optional `seed` (random UUID v7 when omitted or blank), `count` 1..50 (default 1), `set`, `background` (aliases `bg`, `bgset`), `size` (integer or `NxN` string). Returns `base_seed`, `count`, `set`, `background`, `size` and `avatars`. |
+
+```bash
+curl -o avatar.png 'http://localhost:8080/api/v1/avatars/hello?set=set2&bg=bg1&size=200'
+curl 'http://localhost:8080/api/v1/avatars/hello/metadata?size=200'
+curl -X POST http://localhost:8080/api/v1/batches \
+  -H 'content-type: application/json' \
+  -d '{"seed":"team","count":3,"set":"set3","background":"bg2","size":120}'
+```
+
+Public renders are cached in process for one hour (up to 256 entries) and
+reused across requests and repeated batch seeds.
+
 ## Project layout
 
 The root `Cargo.toml` is a virtual workspace. All Rust crates live under
 `crates/` and keep the package name.
 
 ```text
-crates/avatar-generator/   Axum app: src/ (entities, migrations, store), tests/
+crates/avatar-generator/   Axum app: src/ (public API, entities, migrations, store), tests/
 crates/avatar-leptos/      Leptos SSR page, copy, generate server function
 crates/avatar-workers/     Cloudflare Workers deployment (own Cargo workspace)
-static/                    CSS, JS and favicons served under /static
+static/                    CSS, JS, favicons and OpenAPI document served under /static
 compose.yaml               PostgreSQL and the app for local development
 ```
 
@@ -148,10 +180,11 @@ The image builds with `cargo-chef`, runs as UID 10001, includes
 
 ## Cloudflare Workers
 
-`crates/avatar-workers/` serves the same HTTP contract on Cloudflare Workers
-with R2 for PNG bytes and session records, Rate Limiting bindings and a `*/10`
-cron for expiry. It sends upstream requests in waves of at most six and refuses
-a batch that does not fit `MAX_SUBREQUESTS` with a typed 503. Bindings, deploy
+`crates/avatar-workers/` serves the UI and session HTTP contract on Cloudflare
+Workers with R2 for PNG bytes and session records, Rate Limiting bindings and a
+`*/10` cron for expiry. The `/api/v1` public API is served by the Axum app
+only. It sends upstream requests in waves of at most six and refuses a batch
+that does not fit `MAX_SUBREQUESTS` with a typed 503. Bindings, deploy
 steps and Free plan limits are in `crates/avatar-workers/README.md`. The QA
 checklist and the differences from the app are in
 `crates/avatar-workers/ACCEPTANCE.md`. The Worker uses R2 and does not use

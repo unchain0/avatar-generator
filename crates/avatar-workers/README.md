@@ -1,6 +1,7 @@
 # Avatar generator on Cloudflare Workers
 
-Rust Worker (`workers-rs`) for the same HTTP contract as the Axum deployment:
+Rust Worker (`workers-rs`) for the session UI HTTP contract of the Axum
+deployment. The `/api/v1` public API is served by the Axum app only:
 `/healthz`, `/`, `/generate`, `/preview`, `/avatar/:id`, `/download/:id`,
 `/download-all`, `/clear-all`, `/static/*`, `/favicon.ico`, plus a `*/10` cron.
 

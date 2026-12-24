@@ -26,13 +26,16 @@ workspace and is excluded from the root one.
   and shared state.
 - `crates/avatar-generator/src/handlers.rs` HTTP handlers; keep them thin:
   parse, call a pure function, map the result to a status.
+- `crates/avatar-generator/src/api.rs` public `/api/v1` handlers, parsing,
+  cache and JSON error mapping; the OpenAPI contract is `static/openapi.json`.
 - `crates/avatar-generator/src/models.rs` pure validation, limits and view
   models.
 - `crates/avatar-generator/src/store.rs` PostgreSQL store through SeaORM;
   `src/entity/` entities and `src/migration/` migrations; `src/upstream.rs`
   RoboHash client; `src/security.rs` headers middleware; `src/rate.rs` limiter;
   `src/proxy.rs` trusted-proxy parsing; `src/config.rs` env config;
-  `tests/` HTTP-level tests backed by PostgreSQL.
+  `tests/` HTTP-level tests backed by PostgreSQL (`public_api.rs` covers the
+  public API).
 - `compose.yaml` runs PostgreSQL 17 and the app for local development or tests.
 - `crates/avatar-leptos/` `avatar-leptos` workspace crate: SSR index page, page
   copy, the generate server function, hydration entry and the `/__leptos` slice
@@ -42,7 +45,8 @@ workspace and is excluded from the root one.
   session records, own cargo workspace): `crates/avatar-workers/README.md` has
   the bindings, `crates/avatar-workers/ACCEPTANCE.md` the checklist and its
   divergences. Its checks are separate from this ladder.
-- `static/` shared by the app and the Worker build and served as-is.
+- `static/` shared by the app and the Worker build and served as-is;
+  `static/openapi.json` is embedded into the binary for `/api/v1/openapi.json`.
 - `Makefile` has `check` (format, Clippy, tests) and `coverage` (100% line
   gate for both workspace crates).
 

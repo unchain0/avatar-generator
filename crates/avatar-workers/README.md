@@ -6,15 +6,16 @@ Rust Worker (`workers-rs`) for the same HTTP contract as the Axum deployment:
 
 ## Layout
 
-- `src/contract.rs` — bounds, validation, seed derivation, records, messages.
-  Matches `src/models.rs`; tests pin the seed vector and the upstream URL.
-- `src/budget.rs` — `MAX_SUBREQUESTS` accounting and the typed 503.
-- `src/waves.rs` — batches split into waves of at most six.
-- `src/zipstream.rs` — ZIP built as a stream (stored entries, data descriptors,
+- `src/contract.rs`: bounds, validation, seed derivation, records, messages.
+  Matches `crates/avatar-generator/src/models.rs`; tests pin the seed vector and
+  the upstream URL.
+- `src/budget.rs`: `MAX_SUBREQUESTS` accounting and the typed 503.
+- `src/waves.rs`: batches split into waves of at most six.
+- `src/zipstream.rs`: ZIP built as a stream (stored entries, data descriptors,
   CRC32 computed as bytes pass).
-- `src/html.rs`, `src/texts.rs` — the index document and copy, same markup as
-  `leptos-slice/`.
-- `src/app.rs` — wasm-only: R2, rate limiters, fetch and cron handlers.
+- `src/html.rs`, `src/texts.rs`: the index document and copy, same markup as
+  `crates/avatar-leptos/`.
+- `src/app.rs`: wasm-only: R2, rate limiters, fetch and cron handlers.
 
 ## Bindings
 
@@ -67,7 +68,7 @@ Deploy: `npx wrangler deploy` (or `npm run deploy`). Local development:
 ## Validation
 
 ```bash
-cd workers
+cd crates/avatar-workers
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo clippy --target wasm32-unknown-unknown --lib -- -D warnings

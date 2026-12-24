@@ -1,5 +1,5 @@
 //! The index document, rendered with the same markup as the Leptos SSR page
-//! in `leptos-slice/`. `app.js` drives the page, so every id and `data-*`
+//! in `crates/avatar-leptos/`. `app.js` drives the page, so every id and `data-*`
 //! attribute there is part of the contract.
 
 use crate::contract::{
@@ -8,6 +8,7 @@ use crate::contract::{
 };
 use crate::texts::{Texts, EN, PT_BR};
 use serde::Serialize;
+use std::fmt::Write as _;
 
 #[derive(Serialize)]
 struct PageProps<'a> {
@@ -37,6 +38,7 @@ impl PageModel {
     }
 }
 
+#[must_use]
 pub fn render_page(model: &PageModel) -> String {
     let texts = model.texts;
     let lang = model.lang.as_str();
@@ -92,16 +94,16 @@ pub fn render_page(model: &PageModel) -> String {
     html.push_str(&escape_text(texts.skip_to_content));
     html.push_str("</a>");
 
-    push_header(&mut html, lang, texts);
+    push_header(&mut html, lang, &texts);
     html.push_str("<main id=\"main\" class=\"shell\">");
     html.push_str("<div class=\"head\">");
     push_tag_text(&mut html, "h1", texts.title);
     push_tag_text(&mut html, "p", texts.lede);
     html.push_str("</div>");
 
-    push_workspace(&mut html, texts, model.default_ttl, model.max_ttl);
+    push_workspace(&mut html, &texts, model.default_ttl, model.max_ttl);
     html.push_str("<p id=\"status\" class=\"status\" role=\"status\" aria-live=\"polite\"></p>");
-    push_collection(&mut html, texts, &model.avatars);
+    push_collection(&mut html, &texts, &model.avatars);
     html.push_str("</main>");
 
     html.push_str("<footer class=\"foot\"><span>");
@@ -112,7 +114,7 @@ pub fn render_page(model: &PageModel) -> String {
     html
 }
 
-fn push_header(html: &mut String, lang: &str, texts: Texts) {
+fn push_header(html: &mut String, lang: &str, texts: &Texts) {
     html.push_str("<header class=\"bar\"><a class=\"brand\" href=\"/\">");
     html.push_str("<img src=\"/static/favicon.svg\" alt=\"\" width=\"28\" height=\"28\"/><span>");
     html.push_str(&escape_text(texts.app_title));
@@ -141,10 +143,25 @@ fn push_lang_button(html: &mut String, code: &str, label: &str, text: &str, pres
     html.push_str("</button>");
 }
 
-fn push_workspace(html: &mut String, texts: Texts, default_ttl: i64, max_ttl: i64) {
+fn push_workspace(html: &mut String, texts: &Texts, default_ttl: i64, max_ttl: i64) {
     html.push_str("<section class=\"workspace\" aria-label=\"");
     html.push_str(&escape_attr(texts.preview_label));
-    html.push_str("\"><form id=\"generateForm\" class=\"panel\"><fieldset class=\"pick\"><legend>");
+    html.push_str("\"><form id=\"generateForm\" class=\"panel\">");
+    push_pickers(html, texts);
+    push_fields(html, texts, default_ttl, max_ttl);
+    html.push_str("<input type=\"hidden\" id=\"set\" name=\"set\" value=\"set1\"/>");
+    html.push_str("<input type=\"hidden\" id=\"background\" name=\"background\" value=\"bg1\"/>");
+    html.push_str(
+        "<div class=\"submit\"><button type=\"submit\" id=\"generateBtn\" class=\"primary\">",
+    );
+    html.push_str(&escape_text(texts.generate_btn));
+    html.push_str("</button></div></form>");
+    push_stage(html, texts);
+    html.push_str("</section>");
+}
+
+fn push_pickers(html: &mut String, texts: &Texts) {
+    html.push_str("<fieldset class=\"pick\"><legend>");
     html.push_str(&escape_text(texts.set_label));
     html.push_str("</legend><div class=\"tiles\" id=\"setPreview\">");
     for set in [
@@ -184,8 +201,11 @@ fn push_workspace(html: &mut String, texts: Texts, default_ttl: i64, max_ttl: i6
             background == Background::Bg1,
         );
     }
-    html.push_str("</div></fieldset><div class=\"fields\">");
+    html.push_str("</div></fieldset>");
+}
 
+fn push_fields(html: &mut String, texts: &Texts, default_ttl: i64, max_ttl: i64) {
+    html.push_str("<div class=\"fields\">");
     html.push_str("<div class=\"field\"><label for=\"seed\">");
     html.push_str(&escape_text(texts.seed_label));
     html.push_str(
@@ -210,11 +230,7 @@ fn push_workspace(html: &mut String, texts: Texts, default_ttl: i64, max_ttl: i6
     html.push_str(&escape_text(texts.size_label));
     html.push_str("</label><select id=\"size\" name=\"size\">");
     for size in VALID_SIZES {
-        html.push_str("<option value=\"");
-        html.push_str(&size.to_string());
-        html.push_str("\">");
-        html.push_str(&format!("{size} × {size}"));
-        html.push_str("</option>");
+        let _ = write!(html, "<option value=\"{size}\">{size} × {size}</option>");
     }
     html.push_str("</select></div>");
 
@@ -227,15 +243,9 @@ fn push_workspace(html: &mut String, texts: Texts, default_ttl: i64, max_ttl: i6
     html.push_str("\" value=\"");
     html.push_str(&default_ttl.to_string());
     html.push_str("\" aria-describedby=\"ttl-hint\"/></div></div>");
+}
 
-    html.push_str("<input type=\"hidden\" id=\"set\" name=\"set\" value=\"set1\"/>");
-    html.push_str("<input type=\"hidden\" id=\"background\" name=\"background\" value=\"bg1\"/>");
-    html.push_str(
-        "<div class=\"submit\"><button type=\"submit\" id=\"generateBtn\" class=\"primary\">",
-    );
-    html.push_str(&escape_text(texts.generate_btn));
-    html.push_str("</button></div></form>");
-
+fn push_stage(html: &mut String, texts: &Texts) {
     html.push_str("<div class=\"stage\"><div class=\"stage-head\"><span>");
     html.push_str(&escape_text(texts.preview_label));
     html.push_str("</span><span><span class=\"sr\">");
@@ -251,7 +261,7 @@ fn push_workspace(html: &mut String, texts: Texts, default_ttl: i64, max_ttl: i6
     );
     html.push_str("<div class=\"fallback\"><img src=\"/static/favicon.svg\" alt=\"\" width=\"40\" height=\"40\"/><span>");
     html.push_str(&escape_text(texts.preview_unavailable));
-    html.push_str("</span></div></div></div></section>");
+    html.push_str("</span></div></div></div>");
 }
 
 fn push_tile(
@@ -281,7 +291,7 @@ fn push_tile(
     html.push_str("</span><svg class=\"tick\" aria-hidden=\"true\" width=\"14\" height=\"14\" viewBox=\"0 0 16 16\"><path d=\"M3 8.5l3.2 3.2L13 5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button>");
 }
 
-fn push_collection(html: &mut String, texts: Texts, avatars: &[AvatarView]) {
+fn push_collection(html: &mut String, texts: &Texts, avatars: &[AvatarView]) {
     let empty = avatars.is_empty();
     html.push_str("<section class=\"collection\" aria-labelledby=\"galleryTitle\"><div class=\"collection-head\"><h2 id=\"galleryTitle\" tabindex=\"-1\">");
     html.push_str(&escape_text(texts.gallery_title));
@@ -314,7 +324,7 @@ fn push_collection(html: &mut String, texts: Texts, avatars: &[AvatarView]) {
     html.push_str("</div></section>");
 }
 
-fn push_card(html: &mut String, texts: Texts, avatar: &AvatarView) {
+fn push_card(html: &mut String, texts: &Texts, avatar: &AvatarView) {
     let line = format!(
         "{} · {} · {} {} UTC",
         avatar.set, avatar.background, texts.expires_label, avatar.expires_at
@@ -363,6 +373,7 @@ fn push_tag_text(html: &mut String, tag: &str, text: &str) {
     html.push('>');
 }
 
+#[must_use]
 pub fn escape_text(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -376,6 +387,7 @@ pub fn escape_text(value: &str) -> String {
     out
 }
 
+#[must_use]
 pub fn escape_attr(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -391,7 +403,8 @@ pub fn escape_attr(value: &str) -> String {
     out
 }
 
-pub fn sample_options() -> AvatarOptions {
+#[must_use]
+pub const fn sample_options() -> AvatarOptions {
     AvatarOptions {
         set: RoboSet::Set1,
         background: Background::Bg1,
@@ -414,7 +427,8 @@ mod tests {
                     1,
                     100,
                 );
-                record.created_at = chrono::Utc::now() - chrono::Duration::seconds(index as i64);
+                record.created_at =
+                    chrono::Utc::now() - chrono::Duration::seconds(i64::from(index));
                 record
             })
             .collect()

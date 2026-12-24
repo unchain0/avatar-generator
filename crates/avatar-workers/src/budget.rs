@@ -7,10 +7,13 @@
 
 use crate::contract::AppError;
 
-/// Upstream fetches plus R2 writes. The session listing that reads the view of
-/// the session is not charged here, matching the accepted accounting in
-/// `ACCEPTANCE.md`: a batch of 50 costs 50 fetches + 50 R2 puts = 100.
-pub fn batch_cost(count: u32) -> u32 {
+/// Upstream fetches plus R2 writes for one batch.
+///
+/// The session listing that reads the view of the session is not charged
+/// here, matching the accepted accounting in `ACCEPTANCE.md`: a batch of 50
+/// costs 50 fetches + 50 R2 puts = 100.
+#[must_use]
+pub const fn batch_cost(count: u32) -> u32 {
     count.saturating_mul(2)
 }
 
@@ -21,25 +24,33 @@ pub struct SubrequestBudget {
 }
 
 impl SubrequestBudget {
-    pub fn new(limit: u32) -> Self {
+    #[must_use]
+    pub const fn new(limit: u32) -> Self {
         Self { limit, used: 0 }
     }
 
-    pub fn limit(&self) -> u32 {
+    #[must_use]
+    pub const fn limit(&self) -> u32 {
         self.limit
     }
 
-    pub fn used(&self) -> u32 {
+    #[must_use]
+    pub const fn used(&self) -> u32 {
         self.used
     }
 
-    pub fn remaining(&self) -> u32 {
+    #[must_use]
+    pub const fn remaining(&self) -> u32 {
         self.limit.saturating_sub(self.used)
     }
 
-    /// Charges `cost` subrequests, or returns the typed error that becomes a
-    /// 503 with the numbers the caller needs to shrink the batch.
-    pub fn charge(&mut self, cost: u32) -> Result<(), AppError> {
+    /// Charges `cost` subrequests.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::BudgetExceeded`] with the needed cost and the
+    /// invocation limit when the charge does not fit.
+    pub const fn charge(&mut self, cost: u32) -> Result<(), AppError> {
         match self.used.checked_add(cost) {
             Some(total) if total <= self.limit => {
                 self.used = total;
@@ -54,7 +65,12 @@ impl SubrequestBudget {
 
     /// Refuses a batch before any work happens when its full cost cannot fit
     /// in the invocation.
-    pub fn admit_batch(&mut self, count: u32) -> Result<(), AppError> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::BudgetExceeded`] when the batch cost exceeds the
+    /// remaining budget.
+    pub const fn admit_batch(&mut self, count: u32) -> Result<(), AppError> {
         let needed = batch_cost(count);
         if needed > self.remaining() {
             return Err(AppError::BudgetExceeded {
@@ -69,6 +85,7 @@ impl SubrequestBudget {
 /// Parses `MAX_SUBREQUESTS`. An unset or unusable value falls back to the
 /// paid default instead of failing the invocation: the binding is an operator
 /// knob, not a request input.
+#[must_use]
 pub fn parse_limit(value: Option<&str>) -> u32 {
     value
         .and_then(|raw| raw.trim().parse::<u32>().ok())
@@ -78,12 +95,14 @@ pub fn parse_limit(value: Option<&str>) -> u32 {
 
 /// Upstream concurrency is capped by the runtime's six-connection limit; the
 /// binding may lower it, never raise it.
+#[must_use]
 pub fn parse_concurrency(value: Option<&str>) -> usize {
     value
         .and_then(|raw| raw.trim().parse::<usize>().ok())
         .filter(|parsed| *parsed > 0)
-        .map(|parsed| parsed.min(crate::contract::MAX_UPSTREAM_CONCURRENCY))
-        .unwrap_or(crate::contract::MAX_UPSTREAM_CONCURRENCY)
+        .map_or(crate::contract::MAX_UPSTREAM_CONCURRENCY, |parsed| {
+            parsed.min(crate::contract::MAX_UPSTREAM_CONCURRENCY)
+        })
 }
 
 #[cfg(test)]

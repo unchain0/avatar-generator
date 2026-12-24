@@ -75,9 +75,7 @@ pub fn zip_stream<S: BlobSource + 'static>(
     entries: Vec<ZipEntry>,
 ) -> impl Stream<Item = Result<Vec<u8>, ZipError>> + 'static {
     try_stream! {
-        if entries.len() > u16::MAX as usize {
-            Err(ZipError::TooManyEntries)?;
-        }
+        let count = u16::try_from(entries.len()).map_err(|_| ZipError::TooManyEntries)?;
 
         let mut central = Vec::with_capacity(entries.len());
         let mut offset: u64 = 0;
@@ -137,7 +135,7 @@ pub fn zip_stream<S: BlobSource + 'static>(
         offset += central_bytes.len() as u64;
         yield central_bytes;
 
-        let end = end_of_central_directory(central.len() as u16, central_offset, offset - central_offset);
+        let end = end_of_central_directory(count, central_offset, offset - central_offset);
         yield end;
     }
 }
@@ -162,7 +160,7 @@ fn local_header(name: &str, dos_time: u16, dos_date: u16) -> Vec<u8> {
     put_u32(&mut out, 0); // CRC, in the descriptor
     put_u32(&mut out, 0); // compressed size
     put_u32(&mut out, 0); // uncompressed size
-    put_u16(&mut out, name.len() as u16);
+    put_u16(&mut out, u16::try_from(name.len()).unwrap_or(u16::MAX));
     put_u16(&mut out, 0);
     out.extend_from_slice(name.as_bytes());
     out
@@ -170,10 +168,11 @@ fn local_header(name: &str, dos_time: u16, dos_date: u16) -> Vec<u8> {
 
 fn data_descriptor(crc: u32, size: u64) -> Vec<u8> {
     let mut out = Vec::with_capacity(16);
+    let size32 = u32::try_from(size).unwrap_or(u32::MAX);
     put_u32(&mut out, DATA_DESCRIPTOR);
     put_u32(&mut out, crc);
-    put_u32(&mut out, size as u32);
-    put_u32(&mut out, size as u32);
+    put_u32(&mut out, size32);
+    put_u32(&mut out, size32);
     out
 }
 
@@ -187,15 +186,19 @@ fn central_header(entry: &CentralEntry) -> Vec<u8> {
     put_u16(&mut out, entry.dos_time);
     put_u16(&mut out, entry.dos_date);
     put_u32(&mut out, entry.crc);
-    put_u32(&mut out, entry.size as u32);
-    put_u32(&mut out, entry.size as u32);
-    put_u16(&mut out, entry.name.len() as u16);
+    let size = u32::try_from(entry.size).unwrap_or(u32::MAX);
+    put_u32(&mut out, size);
+    put_u32(&mut out, size);
+    put_u16(
+        &mut out,
+        u16::try_from(entry.name.len()).unwrap_or(u16::MAX),
+    );
     put_u16(&mut out, 0);
     put_u16(&mut out, 0);
     put_u16(&mut out, 0);
     put_u16(&mut out, 0);
     put_u32(&mut out, 0);
-    put_u32(&mut out, entry.offset as u32);
+    put_u32(&mut out, u32::try_from(entry.offset).unwrap_or(u32::MAX));
     out.extend_from_slice(entry.name.as_bytes());
     out
 }
@@ -207,8 +210,8 @@ fn end_of_central_directory(count: u16, offset: u64, size: u64) -> Vec<u8> {
     put_u16(&mut out, 0);
     put_u16(&mut out, count);
     put_u16(&mut out, count);
-    put_u32(&mut out, size as u32);
-    put_u32(&mut out, offset as u32);
+    put_u32(&mut out, u32::try_from(size).unwrap_or(u32::MAX));
+    put_u32(&mut out, u32::try_from(offset).unwrap_or(u32::MAX));
     put_u16(&mut out, 0);
     out
 }
@@ -222,14 +225,16 @@ fn put_u32(out: &mut Vec<u8>, value: u32) {
 }
 
 /// MS-DOS date and time, from a UTC timestamp. Years before 1980 clamp to 1980.
+#[must_use]
 pub fn dos_timestamp(created_at: DateTime<Utc>) -> (u16, u16) {
-    let year = created_at.year().clamp(1980, 2107);
-    let date = (((year - 1980) as u16) << 9)
-        | ((created_at.month() as u16) << 5)
-        | created_at.day() as u16;
-    let time = ((created_at.hour() as u16) << 11)
-        | ((created_at.minute() as u16) << 5)
-        | ((created_at.second() as u16) / 2);
+    let year = u16::try_from(created_at.year().clamp(1980, 2107) - 1980).unwrap_or(0);
+    let month = u16::try_from(created_at.month()).unwrap_or(0);
+    let day = u16::try_from(created_at.day()).unwrap_or(0);
+    let hour = u16::try_from(created_at.hour()).unwrap_or(0);
+    let minute = u16::try_from(created_at.minute()).unwrap_or(0);
+    let second = u16::try_from(created_at.second() / 2).unwrap_or(0);
+    let date = (year << 9) | (month << 5) | day;
+    let time = (hour << 11) | (minute << 5) | second;
     (time, date)
 }
 
@@ -237,9 +242,9 @@ const CRC_TABLE: [u32; 256] = build_crc_table();
 
 const fn build_crc_table() -> [u32; 256] {
     let mut table = [0u32; 256];
-    let mut i = 0;
+    let mut i: u32 = 0;
     while i < 256 {
-        let mut value = i as u32;
+        let mut value = i;
         let mut bit = 0;
         while bit < 8 {
             value = if value & 1 == 1 {
@@ -249,7 +254,7 @@ const fn build_crc_table() -> [u32; 256] {
             };
             bit += 1;
         }
-        table[i] = value;
+        table[i as usize] = value;
         i += 1;
     }
     table
@@ -262,7 +267,8 @@ pub struct Crc32 {
 }
 
 impl Crc32 {
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self { value: 0xFFFF_FFFF }
     }
 
@@ -273,7 +279,8 @@ impl Crc32 {
         }
     }
 
-    pub fn finish(&self) -> u32 {
+    #[must_use]
+    pub const fn finish(&self) -> u32 {
         self.value ^ 0xFFFF_FFFF
     }
 }
@@ -293,9 +300,7 @@ mod tests {
     impl BlobSource for MemorySource {
         fn open(&self, key: &str) -> ChunkStream<'_> {
             let chunks = self.chunks.get(key).cloned().unwrap_or_default();
-            Box::pin(futures_util::stream::iter(
-                chunks.into_iter().map(Ok).collect::<Vec<_>>(),
-            ))
+            Box::pin(futures_util::stream::iter(chunks.into_iter().map(Ok)))
         }
     }
 
@@ -326,8 +331,8 @@ mod tests {
     fn dos_timestamp_encodes_utc_fields() {
         let timestamp = Utc.with_ymd_and_hms(2026, 12, 12, 13, 45, 30).unwrap();
         let (time, date) = dos_timestamp(timestamp);
-        assert_eq!(date, ((2026 - 1980) << 9) | (12 << 5) | 12);
-        assert_eq!(time, (13 << 11) | (45 << 5) | 15);
+        assert_eq!(date, (2026 - 1980) * 512 + 12 * 32 + 12);
+        assert_eq!(time, 13 * 2048 + 45 * 32 + 15);
     }
 
     #[test]

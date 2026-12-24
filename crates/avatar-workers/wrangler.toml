@@ -1,5 +1,4 @@
-# Generated: workers/
-# Build: worker-build reads this file through Wrangler.
+# worker-build reads this file through Wrangler.
 name = "avatar"
 main = "build/worker/shim.mjs"
 compatibility_date = "2026-12-01"

@@ -3,6 +3,7 @@ name = "avatar-workers"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.91"
+description = "Cloudflare Workers deployment for avatar-generator"
 publish = false
 
 [lib]
@@ -32,4 +33,14 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 
-[workspace]
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+# Upstream Workers dependencies pull duplicate versions that are not selectable
+# from this manifest; every other cargo lint is on.
+multiple_crate_versions = "allow"
+
+[lints]
+workspace = true

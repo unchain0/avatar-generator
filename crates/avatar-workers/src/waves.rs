@@ -2,18 +2,20 @@
 
 use crate::contract::MAX_UPSTREAM_CONCURRENCY;
 
-/// Splits `count` indices into waves whose length never exceeds
-/// `max_concurrent`. The caller awaits one wave before starting the next, so
-/// the number of in-flight upstream requests is bounded by the wave size.
+/// Splits `count` indices into waves of at most `max_concurrent`.
+///
+/// The caller awaits one wave before starting the next, so the number of
+/// in-flight upstream requests is bounded by the wave size.
+#[must_use]
 pub fn waves(count: u32, max_concurrent: usize) -> Vec<Vec<u32>> {
-    let width = max_concurrent.clamp(1, MAX_UPSTREAM_CONCURRENCY) as u32;
+    let width = max_concurrent.clamp(1, MAX_UPSTREAM_CONCURRENCY);
     if count == 0 {
         return Vec::new();
     }
     (0..count)
         .collect::<Vec<u32>>()
-        .chunks(width as usize)
-        .map(|wave| wave.to_vec())
+        .chunks(width)
+        .map(<[u32]>::to_vec)
         .collect()
 }
 
@@ -44,6 +46,6 @@ mod tests {
 
     #[test]
     fn empty_batch_has_no_waves() {
-        assert!(waves(0, 6).is_empty());
+        assert_eq!(waves(0, 6), [] as [std::vec::Vec<u32>; 0]);
     }
 }

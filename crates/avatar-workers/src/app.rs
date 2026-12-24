@@ -6,6 +6,10 @@
 //! refuses a batch whose fetch + put cost does not fit `MAX_SUBREQUESTS`, before
 //! the first request leaves.
 
+// The Worker runtime is single-threaded and its Request/Response/R2 handles
+// are Rc-backed, so handler futures are never required to be Send.
+#![allow(clippy::future_not_send)]
+
 use crate::budget::{parse_concurrency, parse_limit, SubrequestBudget};
 use crate::contract::{
     archive_admission, avatar_key, avatar_url, cookie_value, derive_seed, is_png, random_base_seed,
@@ -25,7 +29,10 @@ use futures_util::{StreamExt, TryStreamExt as _};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
-use worker::*;
+use worker::{
+    console_error, console_warn, event, Bucket, Context, Delay, Env, Error, Fetch, Headers, Method,
+    Object, Request, Response, Result, RouteContext, Router, ScheduleContext, ScheduledEvent,
+};
 
 const SESSION_COOKIE: &str = "avatar_session_id";
 const LANG_COOKIE: &str = "lang";
@@ -33,14 +40,19 @@ const PREVIEW_CACHE_CONTROL: &str = "public, max-age=600";
 const CONCURRENCY_LIMIT: usize = crate::contract::MAX_UPSTREAM_CONCURRENCY;
 const UPSTREAM_TIMEOUT_SECS: u64 = 10;
 
-const STYLE_CSS: &[u8] = include_bytes!("../../static/style.css");
-const APP_JS: &[u8] = include_bytes!("../../static/app.js");
-const HYDRATE_JS: &[u8] = include_bytes!("../../static/hydrate.js");
-const FAVICON_ICO: &[u8] = include_bytes!("../../static/favicon.ico");
-const FAVICON_SVG: &[u8] = include_bytes!("../../static/favicon.svg");
-const FAVICON_32: &[u8] = include_bytes!("../../static/favicon-32.png");
-const FAVICON_180: &[u8] = include_bytes!("../../static/favicon-180.png");
+const STYLE_CSS: &[u8] = include_bytes!("../../../static/style.css");
+const APP_JS: &[u8] = include_bytes!("../../../static/app.js");
+const HYDRATE_JS: &[u8] = include_bytes!("../../../static/hydrate.js");
+const FAVICON_ICO: &[u8] = include_bytes!("../../../static/favicon.ico");
+const FAVICON_SVG: &[u8] = include_bytes!("../../../static/favicon.svg");
+const FAVICON_32: &[u8] = include_bytes!("../../../static/favicon-32.png");
+const FAVICON_180: &[u8] = include_bytes!("../../../static/favicon-180.png");
 
+/// Handles one fetch invocation, adding the security headers to the response.
+///
+/// # Errors
+///
+/// Returns a Worker error when the response cannot be built or a route fails.
 #[event(fetch)]
 pub async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let mut response = match router().run(req, env).await {
@@ -90,8 +102,7 @@ impl Site {
     fn ttl_days(&self) -> i64 {
         self.var("TTL_DAYS")
             .and_then(|value| value.trim().parse::<i64>().ok())
-            .map(|days| days.clamp(1, MAX_TTL_DAYS))
-            .unwrap_or(DEFAULT_TTL_DAYS)
+            .map_or(DEFAULT_TTL_DAYS, |days| days.clamp(1, MAX_TTL_DAYS))
     }
 
     fn default_ttl(&self) -> i64 {
@@ -337,9 +348,8 @@ async fn generate(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let headers = req.headers().clone();
     let session = session_id(&req);
     let ip = client_ip(&headers);
-    let payload = match req.json::<GenerateRequest>().await {
-        Ok(payload) => payload,
-        Err(_) => return failure(&AppError::InvalidBody),
+    let Ok(payload) = req.json::<GenerateRequest>().await else {
+        return failure(&AppError::InvalidBody);
     };
 
     let validated = match validate_generate_request(&payload, site.default_ttl()) {
@@ -444,9 +454,8 @@ struct PreviewQuery {
 
 async fn preview(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let site = Site::from_env(&ctx.env);
-    let query = match req.query::<PreviewQuery>() {
-        Ok(query) => query,
-        Err(_) => return failure(&AppError::Validation("invalid preview query".into())),
+    let Ok(query) = req.query::<PreviewQuery>() else {
+        return failure(&AppError::Validation("invalid preview query".into()));
     };
     let set = match RoboSet::parse(&query.set) {
         Ok(set) => set,
@@ -464,8 +473,8 @@ async fn preview(req: Request, ctx: RouteContext<()>) -> Result<Response> {
             ))
         }
     };
-    let size = match validate_preview_size(query.size.unwrap_or(PREVIEW_DEFAULT_SIZE)) {
-        Ok(size) => size,
+    let preview_size = match validate_preview_size(query.size.unwrap_or(PREVIEW_DEFAULT_SIZE)) {
+        Ok(validated_size) => validated_size,
         Err(error) => return failure(&AppError::Validation(error.to_string())),
     };
 
@@ -476,7 +485,7 @@ async fn preview(req: Request, ctx: RouteContext<()>) -> Result<Response> {
         Err(error) => return failure(&error),
     }
 
-    let key = preview_key(&set, &background, size);
+    let key = preview_key(set, background, preview_size);
     let mut budget = SubrequestBudget::new(site.max_subrequests());
     if let Err(error) = budget.charge(1) {
         return failure(&error);
@@ -493,7 +502,7 @@ async fn preview(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let options = AvatarOptions {
         set,
         background,
-        size,
+        size: preview_size,
     };
     let bytes = match site.fetch_png(PREVIEW_SEED, &options).await {
         Ok(bytes) => bytes,
@@ -614,7 +623,7 @@ async fn download_all(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     }
 
     let mut budget = SubrequestBudget::new(site.max_subrequests());
-    if let Err(error) = budget.charge(live.len() as u32) {
+    if let Err(error) = budget.charge(u32::try_from(live.len()).unwrap_or(u32::MAX)) {
         return failure(&error);
     }
 
@@ -726,7 +735,7 @@ fn expired(object: &Object) -> bool {
         .is_some_and(|expires| expires <= Utc::now().timestamp())
 }
 
-fn preview_key(set: &RoboSet, background: &Background, size: u32) -> String {
+fn preview_key(set: RoboSet, background: Background, size: u32) -> String {
     format!(
         "preview/{}-{}-{size}.png",
         set.as_str(),

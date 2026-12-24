@@ -1,7 +1,8 @@
 //! The HTTP contract of the generator, independent of the runtime.
 //!
-//! Every bound, message and seed derivation here matches `src/models.rs` of
-//! the Axum deployment. The acceptance checklist compares the two surfaces, so
+//! Every bound, message and seed derivation here matches
+//! `crates/avatar-generator/src/models.rs` of the Axum deployment. The
+//! acceptance checklist compares the two surfaces, so
 //! a change in one without the other is a defect.
 
 use chrono::{DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
@@ -45,18 +46,21 @@ pub const META_BYTES: &str = "bytes";
 
 /// A session id becomes an R2 key prefix, so only characters that cannot
 /// change that prefix are accepted: hex and the uuid separator.
+#[must_use]
 pub fn valid_session(value: &str) -> bool {
     (8..=64).contains(&value.len()) && value.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
 }
 
 /// Every object of a session lives under this listing prefix; the session view
 /// is one `list` on it, not a separate index document.
+#[must_use]
 pub fn session_prefix(session: &str) -> String {
     format!("avatars/{session}/")
 }
 
 /// The object key for one avatar. The session is part of the key, so ownership
 /// is answered by the prefix and no per-object lookup document is needed.
+#[must_use]
 pub fn avatar_key(session: &str, id: &str) -> String {
     format!("{}{id}.png", session_prefix(session))
 }
@@ -76,23 +80,29 @@ pub enum RoboSet {
 }
 
 impl RoboSet {
-    pub fn as_str(self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
-            RoboSet::Set1 => "set1",
-            RoboSet::Set2 => "set2",
-            RoboSet::Set3 => "set3",
-            RoboSet::Set4 => "set4",
-            RoboSet::Set5 => "set5",
+            Self::Set1 => "set1",
+            Self::Set2 => "set2",
+            Self::Set3 => "set3",
+            Self::Set4 => "set4",
+            Self::Set5 => "set5",
         }
     }
 
+    /// Parses a set code (`set1`..`set5` or `1`..`5`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError::Set`] for any other value.
     pub fn parse(value: &str) -> Result<Self, ParseError> {
         match value {
-            "set1" | "1" => Ok(RoboSet::Set1),
-            "set2" | "2" => Ok(RoboSet::Set2),
-            "set3" | "3" => Ok(RoboSet::Set3),
-            "set4" | "4" => Ok(RoboSet::Set4),
-            "set5" | "5" => Ok(RoboSet::Set5),
+            "set1" | "1" => Ok(Self::Set1),
+            "set2" | "2" => Ok(Self::Set2),
+            "set3" | "3" => Ok(Self::Set3),
+            "set4" | "4" => Ok(Self::Set4),
+            "set5" | "5" => Ok(Self::Set5),
             other => Err(ParseError::Set(other.to_string())),
         }
     }
@@ -109,27 +119,34 @@ pub enum Background {
 }
 
 impl Background {
-    pub fn as_str(self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
-            Background::Bg1 => "bg1",
-            Background::Bg2 => "bg2",
-            Background::None => "none",
+            Self::Bg1 => "bg1",
+            Self::Bg2 => "bg2",
+            Self::None => "none",
         }
     }
 
-    pub fn upstream_param(self) -> Option<&'static str> {
+    #[must_use]
+    pub const fn upstream_param(self) -> Option<&'static str> {
         match self {
-            Background::Bg1 => Some("bg1"),
-            Background::Bg2 => Some("bg2"),
-            Background::None => None,
+            Self::Bg1 => Some("bg1"),
+            Self::Bg2 => Some("bg2"),
+            Self::None => None,
         }
     }
 
+    /// Parses a background code (`bg1`, `bg2`, `none` or empty).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError::Background`] for any other value.
     pub fn parse(value: &str) -> Result<Self, ParseError> {
         match value {
-            "bg1" => Ok(Background::Bg1),
-            "bg2" => Ok(Background::Bg2),
-            "none" | "" => Ok(Background::None),
+            "bg1" => Ok(Self::Bg1),
+            "bg2" => Ok(Self::Bg2),
+            "none" | "" => Ok(Self::None),
             other => Err(ParseError::Background(other.to_string())),
         }
     }
@@ -192,6 +209,12 @@ pub enum PreviewQueryError {
     Size { size: u32, min: u32, max: u32 },
 }
 
+/// Validates the live preview size range.
+///
+/// # Errors
+///
+/// Returns [`PreviewQueryError::Size`] when `size` is outside
+/// `PREVIEW_MIN_SIZE..=PREVIEW_MAX_SIZE`.
 pub fn validate_preview_size(size: u32) -> Result<u32, PreviewQueryError> {
     if (PREVIEW_MIN_SIZE..=PREVIEW_MAX_SIZE).contains(&size) {
         Ok(size)
@@ -204,6 +227,13 @@ pub fn validate_preview_size(size: u32) -> Result<u32, PreviewQueryError> {
     }
 }
 
+/// Validates a generation payload against the shared bounds.
+///
+/// # Errors
+///
+/// Returns [`ValidationError`] for an out-of-range count, unknown set or
+/// background, a size outside [`VALID_SIZES`], a seed longer than
+/// [`MAX_SEED_LEN`] characters, or a TTL outside `1..=MAX_TTL_DAYS`.
 pub fn validate_generate_request(
     req: &GenerateRequest,
     default_ttl_days: i64,
@@ -226,7 +256,7 @@ pub fn validate_generate_request(
         }
     }
 
-    let ttl_days = req.ttl_days.map(i64::from).unwrap_or(default_ttl_days);
+    let ttl_days = req.ttl_days.map_or(default_ttl_days, i64::from);
     if !(1..=MAX_TTL_DAYS).contains(&ttl_days) {
         return Err(ValidationError::TtlDays);
     }
@@ -243,10 +273,12 @@ pub fn validate_generate_request(
     })
 }
 
+#[must_use]
 pub fn random_base_seed() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
+#[must_use]
 pub fn derive_seed(base: &str, index: u32) -> String {
     let mut hasher = Sha256::new();
     hasher.update(base.as_bytes());
@@ -283,6 +315,7 @@ pub struct AvatarRecord {
 }
 
 impl AvatarRecord {
+    #[must_use]
     pub fn new(
         seed: String,
         options: AvatarOptions,
@@ -302,6 +335,7 @@ impl AvatarRecord {
         }
     }
 
+    #[must_use]
     pub fn view(&self) -> AvatarView {
         AvatarView {
             id: self.id.clone(),
@@ -314,6 +348,7 @@ impl AvatarRecord {
         }
     }
 
+    #[must_use]
     pub fn is_live(&self, now: DateTime<Utc>) -> bool {
         self.expires_at > now
     }
@@ -321,6 +356,7 @@ impl AvatarRecord {
     /// Custom metadata written with the PNG. The record travels with the
     /// object, so the session view is derived from R2 instead of a second
     /// store that would have to be written on every generate.
+    #[must_use]
     pub fn metadata(&self) -> Option<std::collections::HashMap<String, String>> {
         let record = serde_json::to_string(self).ok()?;
         Some(std::collections::HashMap::from([
@@ -337,9 +373,8 @@ impl AvatarRecord {
     /// Reads a record back from object metadata. An object written by an older
     /// version (no `record` entry) yields `None` and stays invisible instead of
     /// failing the listing.
-    pub fn from_metadata(
-        metadata: &std::collections::HashMap<String, String>,
-    ) -> Option<AvatarRecord> {
+    #[must_use]
+    pub fn from_metadata(metadata: &std::collections::HashMap<String, String>) -> Option<Self> {
         serde_json::from_str(metadata.get(META_RECORD)?).ok()
     }
 }
@@ -350,9 +385,11 @@ pub struct GenerateResponse {
     pub avatars: Vec<AvatarView>,
 }
 
-/// The per-session view, derived from the PNG objects themselves. It is capped
-/// at `MAX_SESSION_AVATARS`, so a page load reads at most a hundred records,
-/// never a global index, and nothing else has to be written beside the PNG.
+/// The per-session view, derived from the PNG objects themselves.
+///
+/// It is capped at `MAX_SESSION_AVATARS`, so a page load reads at most a
+/// hundred records, never a global index, and nothing else has to be written
+/// beside the PNG.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SessionIndex {
     pub records: Vec<AvatarRecord>,
@@ -361,6 +398,7 @@ pub struct SessionIndex {
 impl SessionIndex {
     /// Builds the view from what R2 lists under one session prefix: expired
     /// records dropped, newest first.
+    #[must_use]
     pub fn from_records(records: Vec<AvatarRecord>, now: DateTime<Utc>) -> Self {
         let mut index = Self { records };
         index.prune(now);
@@ -369,12 +407,17 @@ impl SessionIndex {
 
     /// Refuses a batch that would push the session over the cap, before any
     /// render or write happens.
-    pub fn admit(&self, requested: u32) -> Result<(), AppError> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AppError::SessionFull`] when the cap would be exceeded.
+    pub const fn admit(&self, requested: u32) -> Result<(), AppError> {
         if self.records.len() + requested as usize > MAX_SESSION_AVATARS {
             return Err(AppError::SessionFull);
         }
         Ok(())
     }
+    #[must_use]
     pub fn live(&self, now: DateTime<Utc>) -> Vec<AvatarRecord> {
         let mut live: Vec<AvatarRecord> = self
             .records
@@ -400,7 +443,8 @@ impl SessionIndex {
         before - self.records.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.records.is_empty()
     }
 }
@@ -443,25 +487,18 @@ pub enum AppError {
 }
 
 impl AppError {
-    pub fn status(&self) -> u16 {
+    #[must_use]
+    pub const fn status(&self) -> u16 {
         match self {
-            AppError::Validation(_) | AppError::InvalidBody | AppError::SessionFull => 400,
-            AppError::RateLimited | AppError::ArchiveRateLimited => 429,
-            AppError::BudgetExceeded { .. } | AppError::ArchiveOverCap { .. } => 503,
-            AppError::ArchiveTooLarge => 413,
-            AppError::ArchiveEmpty | AppError::NotFound => 404,
-            AppError::UpstreamFailed | AppError::Misconfigured | AppError::PreviewUnavailable => {
-                if matches!(
-                    self,
-                    AppError::UpstreamFailed | AppError::PreviewUnavailable
-                ) {
-                    502
-                } else {
-                    500
-                }
-            }
-            AppError::Storage => 500,
-            AppError::StorageUnavailable => 503,
+            Self::Validation(_) | Self::InvalidBody | Self::SessionFull => 400,
+            Self::RateLimited | Self::ArchiveRateLimited => 429,
+            Self::BudgetExceeded { .. }
+            | Self::ArchiveOverCap { .. }
+            | Self::StorageUnavailable => 503,
+            Self::ArchiveTooLarge => 413,
+            Self::ArchiveEmpty | Self::NotFound => 404,
+            Self::UpstreamFailed | Self::PreviewUnavailable => 502,
+            Self::Misconfigured | Self::Storage => 500,
         }
     }
 
@@ -469,9 +506,10 @@ impl AppError {
     /// JSON. An error the page has to tell apart from every other failure also
     /// carries a stable `code` and the numbers behind it, so the client never
     /// matches on message text.
+    #[must_use]
     pub fn json_value(&self) -> serde_json::Value {
         match self {
-            AppError::ArchiveOverCap { cap } => serde_json::json!({
+            Self::ArchiveOverCap { cap } => serde_json::json!({
                 "error": self.to_string(),
                 "code": "archive_over_cap",
                 "cap": cap,
@@ -480,21 +518,34 @@ impl AppError {
         }
     }
 
+    #[must_use]
     pub fn json_body(&self) -> String {
         self.json_value().to_string()
     }
 }
 
 /// The archive stream pays one subrequest per stored PNG, so one invocation
-/// can carry at most `budget` entries. Refused before the first R2 read, with
-/// the cap the page needs to explain the limit.
-pub fn archive_admission(count: usize, budget: u32) -> Result<(), AppError> {
+/// can carry at most `budget` entries.
+///
+/// Refused before the first R2 read, with the cap the page needs to explain
+/// the limit.
+///
+/// # Errors
+///
+/// Returns [`AppError::ArchiveOverCap`] when `count` exceeds `budget`.
+pub const fn archive_admission(count: usize, budget: u32) -> Result<(), AppError> {
     if count > budget as usize {
         return Err(AppError::ArchiveOverCap { cap: budget });
     }
     Ok(())
 }
 
+/// Builds the renderer URL from parsed parts, percent-encoding the seed.
+///
+/// # Errors
+///
+/// Returns [`UpstreamUrlError::InvalidBase`] when `base` is not an absolute
+/// URL or cannot carry path segments.
 pub fn avatar_url(
     base: &str,
     seed: &str,
@@ -503,7 +554,7 @@ pub fn avatar_url(
     let mut url =
         url::Url::parse(base).map_err(|e| UpstreamUrlError::InvalidBase(e.to_string()))?;
     url.path_segments_mut()
-        .map_err(|_| UpstreamUrlError::InvalidBase(format!("{base} cannot have a path")))?
+        .map_err(|()| UpstreamUrlError::InvalidBase(format!("{base} cannot have a path")))?
         .pop_if_empty()
         .push(seed);
     let size = format!("{}x{}", options.size, options.size);
@@ -522,11 +573,13 @@ pub enum UpstreamUrlError {
     InvalidBase(String),
 }
 
+#[must_use]
 pub fn is_png(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
 }
 
 /// Reads one named cookie. Empty values count as absent, same as the Axum app.
+#[must_use]
 pub fn cookie_value(cookie_header: Option<&str>, name: &str) -> Option<String> {
     let header = cookie_header?;
     header.split(';').find_map(|pair| {
@@ -536,6 +589,7 @@ pub fn cookie_value(cookie_header: Option<&str>, name: &str) -> Option<String> {
     })
 }
 
+#[must_use]
 pub fn session_cookie(session: &str) -> String {
     format!(
         "avatar_session_id={session}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age={}",
@@ -715,7 +769,7 @@ mod tests {
                 1,
                 10,
             );
-            record.created_at = now - ChronoDuration::seconds(i as i64);
+            record.created_at = now - ChronoDuration::seconds(i64::from(i));
             record.expires_at = now + ChronoDuration::days(1);
             index.records.push(record);
         }
@@ -888,7 +942,9 @@ mod tests {
     fn a_session_admits_batches_until_the_cap() {
         let now = Utc::now();
         let mut index = SessionIndex::default();
-        assert!(index.admit(MAX_SESSION_AVATARS as u32).is_ok());
+        assert!(index
+            .admit(u32::try_from(MAX_SESSION_AVATARS).unwrap())
+            .is_ok());
         for i in 0..MAX_SESSION_AVATARS {
             index.records.push(record(&format!("seed-{i}"), "s", 1));
         }

@@ -142,6 +142,9 @@ curl -X POST http://localhost:8080/api/v1/batches \
 Public renders are cached in process for one hour (up to 256 entries) and
 reused across requests and repeated batch seeds.
 
+The OpenAPI 3.1 source is `crates/avatar-generator/openapi.json`, embedded into
+the binary at `/api/v1/openapi.json`.
+
 ## Project layout
 
 The root `Cargo.toml` is a virtual workspace. All Rust crates live under
@@ -151,7 +154,7 @@ The root `Cargo.toml` is a virtual workspace. All Rust crates live under
 crates/avatar-generator/   Axum app: src/ (public API, entities, migrations, store), tests/
 crates/avatar-leptos/      Leptos SSR page, copy, generate server function
 crates/avatar-workers/     Cloudflare Workers deployment (own Cargo workspace)
-static/                    CSS, JS, favicons and OpenAPI document served under /static
+static/                    CSS, JS and favicons served under /static
 compose.yaml               PostgreSQL and the app for local development
 ```
 

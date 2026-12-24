@@ -27,7 +27,8 @@ workspace and is excluded from the root one.
 - `crates/avatar-generator/src/handlers.rs` HTTP handlers; keep them thin:
   parse, call a pure function, map the result to a status.
 - `crates/avatar-generator/src/api.rs` public `/api/v1` handlers, parsing,
-  cache and JSON error mapping; the OpenAPI contract is `static/openapi.json`.
+  cache and JSON error mapping; the OpenAPI contract is
+  `crates/avatar-generator/openapi.json`.
 - `crates/avatar-generator/src/models.rs` pure validation, limits and view
   models.
 - `crates/avatar-generator/src/store.rs` PostgreSQL store through SeaORM;
@@ -45,8 +46,9 @@ workspace and is excluded from the root one.
   session records, own cargo workspace): `crates/avatar-workers/README.md` has
   the bindings, `crates/avatar-workers/ACCEPTANCE.md` the checklist and its
   divergences. Its checks are separate from this ladder.
-- `static/` shared by the app and the Worker build and served as-is;
-  `static/openapi.json` is embedded into the binary for `/api/v1/openapi.json`.
+- `static/` shared by the app and the Worker build and served as-is. The
+  OpenAPI document lives in `crates/avatar-generator/openapi.json` and is
+  embedded into the binary for `/api/v1/openapi.json`.
 - `Makefile` has `check` (format, Clippy, tests) and `coverage` (100% line
   gate for both workspace crates).
 

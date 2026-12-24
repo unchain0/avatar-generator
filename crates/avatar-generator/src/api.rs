@@ -391,7 +391,7 @@ pub async fn openapi() -> Response {
             (CONTENT_TYPE, "application/json"),
             (CACHE_CONTROL, "public, max-age=300"),
         ],
-        include_str!("../../../static/openapi.json"),
+        include_str!("../openapi.json"),
     )
         .into_response()
 }

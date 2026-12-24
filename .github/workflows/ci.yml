@@ -4,11 +4,9 @@ on:
   push:
     branches: [main]
     paths-ignore:
-      - 'docs/**'
       - '**/*.md'
   pull_request:
     paths-ignore:
-      - 'docs/**'
       - '**/*.md'
 
 concurrency:
@@ -17,16 +15,76 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: read
   security-events: write
 
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  DATABASE_URL: postgres://postgres:postgres@localhost:5432/avatar_test
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+      leptos: ${{ steps.filter.outputs.leptos }}
+      workers: ${{ steps.filter.outputs.workers }}
+      docker: ${{ steps.filter.outputs.docker }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            app:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'Makefile'
+              - 'crates/avatar-generator/**'
+              - 'crates/avatar-leptos/**'
+              - 'static/**'
+              - '.github/workflows/**'
+            leptos:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/avatar-leptos/**'
+              - '.github/workflows/**'
+            workers:
+              - 'crates/avatar-workers/**'
+              - 'static/**'
+              - '.github/workflows/**'
+            docker:
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/avatar-generator/**'
+              - 'crates/avatar-leptos/**'
+              - 'static/**'
+
   test:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: avatar_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d avatar_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -39,17 +97,73 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
-        run: cargo test --all-targets
+        run: cargo test --workspace --all-targets
 
+  coverage:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: avatar_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d avatar_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Coverage (100% of measured lines)
+        run: make coverage
+
+  leptos:
+    needs: changes
+    if: needs.changes.outputs.leptos == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+          cache-directories: ~/.cache/cargo-leptos
+      - name: Install cargo-leptos
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-leptos@0.3.10
+      - name: Leptos build
+        run: cargo leptos build -p avatar-leptos
 
   workers:
+    needs: changes
+    if: needs.changes.outputs.workers == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     defaults:
       run:
-        working-directory: workers
+        working-directory: crates/avatar-workers
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -58,7 +172,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: workers -> target
+          workspaces: crates/avatar-workers -> target
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy (host contract)
@@ -67,100 +181,32 @@ jobs:
         run: cargo clippy --target wasm32-unknown-unknown --lib -- -D warnings
       - name: Test the HTTP contract
         run: cargo test --all-targets
-      - name: Check the wasm bundle
-        run: cargo check --target wasm32-unknown-unknown --release
       - name: Install worker-build
-        run: cargo install worker-build --locked
+        uses: taiki-e/cache-cargo-install-action@v3
+        with:
+          tool: worker-build@0.9
       - name: Build the Worker
         run: worker-build --release
 
-  leptos:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-          components: rustfmt, clippy, llvm-tools-preview
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: . -> target
-      - name: Install cargo-leptos
-        run: cargo install cargo-leptos --locked --version 0.3.10
-      - name: Format
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy -p avatar-leptos --all-targets -- -D warnings
-      - name: Test
-        run: cargo test -p avatar-leptos --all-targets
-      - name: Leptos build
-        run: cargo leptos build -p avatar-leptos
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
-      - name: Coverage (100% gate)
-        run: |
-          set -euo pipefail
-          python3 scripts/coverage-gate.py --self-test
-          cargo llvm-cov -p avatar-leptos --all-targets --lcov --output-path lcov.info
-          python3 scripts/coverage-gate.py lcov.info
-
-  coverage:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy, llvm-tools-preview
-      - uses: Swatinem/rust-cache@v2
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
-      - name: Coverage
-        run: |
-          set -euo pipefail
-          # The gate must fail on the mistake before it is trusted with the tree.
-          python3 scripts/coverage-gate.py --self-test
-          cargo llvm-cov --all-targets --lcov --output-path lcov.info
-          # Regions and the summary are printed for the record; the decision is
-          # on real lines only (docs/coverage-policy.md).
-          cargo llvm-cov report --ignore-filename-regex 'src/main\.rs|/registry/'
-          python3 scripts/coverage-gate.py lcov.info
-
   audit:
+    needs: changes
+    if: needs.changes.outputs.app == 'true' || needs.changes.outputs.workers == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - name: Install cargo-audit
-        uses: taiki-e/install-action@cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
       - name: Audit dependencies
         run: cargo audit
 
-  changes:
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
-    outputs:
-      docker: ${{ steps.filter.outputs.docker }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dorny/paths-filter@v3
-        id: filter
-        with:
-          filters: |
-            docker:
-              - 'Dockerfile'
-              - '.dockerignore'
-              - 'src/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-
   docker:
-    runs-on: ubuntu-latest
     needs: [test, changes]
-    if: needs.changes.outputs.docker == 'true'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.docker == 'true' && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

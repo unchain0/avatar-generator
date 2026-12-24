@@ -1,148 +1,192 @@
 # Avatar Generator
 
-**Objective:** Self-hosted robot avatar generator using RoboHash with session galleries, downloads, and expiry.
+Self-hosted RoboHash avatar generator. Public deployment: <https://avatar.unchain0.com>
 
 **Status:** Active
 
-**Public URL:** https://avatar.unchain0.com
-
----
-
-A fullstack Rust web app that generates seeded robot avatars from the
-[RoboHash](https://robohash.org/) library and serves them from your own domain.
-
-The server renders the gallery with [askama](https://crates.io/crates/askama),
-proxies and caches every avatar under `DATA_DIR`, and never loads assets from a
-CDN. The UI ships in Portuguese (pt-BR, default) and English (en).
+It generates seeded robot avatars through a RoboHash-compatible renderer and
+serves them from your domain. The Axum server renders the gallery with Leptos
+SSR (`crates/avatar-leptos/`), hydrates it with the cargo-leptos bundle at
+`/pkg` when present, and persists avatar metadata and PNG bytes in PostgreSQL
+through SeaORM (`crates/avatar-generator/src/entity/` and `src/migration/`).
+There is no CDN asset. The interface ships in Portuguese (pt-BR, default) and
+English (en).
 
 ## Features
 
-- Generate 1 to 50 avatars per batch from a custom seed or a random SHA-256 seed.
-- Choose the RoboHash set (`set1`..`set5`), background (`bg1`, `bg2`, or none),
-  and size (50 to 1024).
-- Gallery per browser session, with per-avatar download and a "download all" ZIP.
-- Per-session "clear all" and per-avatar delete.
-- Server-side proxy and cache with an upstream timeout and a concurrency limit.
-- Per-IP rate limit on generation.
-- Expiring avatars: each batch gets a TTL in days; a background task deletes
-  expired files every 10 minutes.
+- 1 to 50 avatars per batch from a custom seed or a random UUID seed, with
+  per-avatar seeds derived by SHA-256.
+- RoboHash sets `set1` to `set5`, backgrounds `bg1`, `bg2` or none, and the
+  allowed sizes from 50 to 1024 px.
+- A gallery per browser session with single download, single delete, ZIP
+  download and clear-all.
+- Server-side proxy and cache for generated avatars and live previews.
+- Per-batch expiry from 1 to 7 days, with cleanup every 10 minutes.
+- Per-IP rate limits, global avatar and storage caps, and an archive size cap.
+- PostgreSQL persistence through SeaORM migrations applied on startup.
+- CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`,
+  `Permissions-Policy` and `X-Frame-Options: DENY` on responses.
 - `GET /healthz` returns `200 ok` for probes.
-
-## Standards
-
-- CI runs `cargo fmt`, `clippy -D warnings`, the full test suite, `cargo audit`,
-  and coverage gated at **100% of measured lines**: `scripts/coverage-gate.py`
-  fails on any line with a zero hit count and never tolerates a residual.
-  Regions are printed but do not gate, because their count changes with the
-  LLVM version. The only file exclusion is the process bootstrap in
-  `src/main.rs`; see `docs/coverage-policy.md`.
-- HTTP responses include CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`,
-  and `frame-ancestors 'none'` (plus `X-Frame-Options: DENY`). Covered by unit
-  and integration tests under `src/security.rs` and `tests/integration.rs`.
-- `scripts/check.sh` runs the local ladder (format, `clippy -D warnings`, tests)
-  before a push; `AGENTS.md` has the repo rules for agents: layout, typed
-  errors, the stack policy and the files not to touch.
 
 ## Requirements
 
-- Rust stable (1.88+).
-- Network access to a RoboHash-compatible server at runtime. Point
-  `ROBOHASH_BASE_URL` at a local renderer rather than the public service: the
-  official image `ghcr.io/e1ven/robohash` serves the same artwork on the private
-  network, so generation keeps working when `robohash.org` is down.
+- Rust 1.94 or newer.
+- PostgreSQL 15 or newer reachable at runtime. Migrations apply when the
+  store connects.
+- A RoboHash-compatible renderer reachable at runtime. `ROBOHASH_BASE_URL`
+  defaults to `https://robohash.org`; the official container
+  `ghcr.io/e1ven/robohash` serves the same artwork on a private network.
+- Optional: `cargo-llvm-cov` for `make coverage`, and `cargo-leptos` 0.3.10
+  with the `wasm32-unknown-unknown` target to rebuild the hydration bundle.
+- Optional: Docker for the container image. Worker deployment tooling is
+  listed in `crates/avatar-workers/README.md`.
 
 ## Run locally
 
 ```bash
-PORT=8080 DATA_DIR=./data RUST_LOG=info cargo run
+docker compose up -d db
+export DATABASE_URL=postgres://avatar:avatar@localhost:5432/avatar_generator
+PORT=8080 RUST_LOG=info cargo run -p avatar-generator
 ```
 
-Open <http://localhost:8080>, pick your options, and press **Gerar**.
+Open <http://localhost:8080> and press **Gerar**. Migrations run when the app
+connects, and the default `DATABASE_URL` matches `compose.yaml`. Run the
+command from the repository root so the default `STATIC_DIR=./static` resolves.
 
 ## Configuration
 
-All configuration is read from the environment.
+All settings come from the environment.
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PORT` | `8080` | HTTP listen port. |
-| `DATA_DIR` | `./data` | Directory for cached avatars and the session index. |
+| `DATABASE_URL` | `postgres://avatar:avatar@localhost:5432/avatar_generator` | PostgreSQL connection used by SeaORM; migrations apply on startup. |
 | `STATIC_DIR` | `./static` | Directory served under `/static`. |
-| `ROBOHASH_BASE_URL` | `https://robohash.org` | Upstream avatar base URL. |
-| `TTL_DAYS` | `1` | Default avatar lifetime in days (1..30). |
-| `RUST_LOG` | `info` | `tracing` filter, for example `avatar_generator=debug`. |
-| `TRUSTED_PROXY_CIDRS` | _(empty)_ | Comma-separated proxies whose `X-Forwarded-For` is believed, for example the Cloudflare ranges. Empty charges every request to its own peer address, so a forged header buys nothing. A malformed list stops the boot with the variable named. |
+| `ROBOHASH_BASE_URL` | `https://robohash.org` | Upstream avatar renderer base URL. |
+| `TTL_DAYS` | `1` | Default avatar lifetime in days, clamped to 1..=7. |
+| `TRUSTED_PROXY_CIDRS` | _(empty)_ | Comma-separated peer IPs or CIDRs whose `X-Forwarded-For` is trusted. Empty trusts no forwarded header. The VPS deploy sets the loopback Caddy peer, `127.0.0.1/32`. A malformed list stops boot with the variable named. |
+| `RUST_LOG` | `error` | `tracing` filter, for example `info,avatar_generator=debug`. The Docker image sets `info`. |
+| `MAX_TOTAL_AVATARS` | `10000` | Global avatar cap enforced by the store. |
+| `MAX_TOTAL_BYTES` | `1073741824` | Global PNG byte cap (1 GiB) enforced by the store. |
+| `ARCHIVE_LIMIT_PER_MINUTE` | `10` | Per-IP rate limit for `/download-all`. |
+
+## Limits
+
+- Batch size is 1 to 50 avatars. A session holds at most 100 avatars and the
+  store holds at most 10,000 avatars or 1 GiB in total.
+- Generation is limited to 60 units per minute per IP, with each requested
+  avatar costing one unit. Previews are limited to 240 requests per minute per
+  IP and `/download-all` to 10 requests per minute, one archive at a time.
+- A ZIP archive is capped at 100 MiB. Upstream requests time out after 10
+  seconds, with at most 10 in flight.
+- `ttl_days` must be 1 to 7. Expired avatars stop appearing immediately and
+  their files are deleted by a task that runs every 10 minutes.
+- Records belong to the `avatar_session_id` cookie. Another session gets `404`
+  on `/avatar/{id}` and `/download/{id}`.
+
+## API
+
+JSON error responses use `{"error": "..."}`. `GET /` and `POST /generate` set
+the `avatar_session_id` cookie when it is missing.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/healthz` | Liveness probe, returns `ok`. |
+| `GET` | `/` | Gallery for the current session. |
+| `POST` | `/generate` | Generate a batch. JSON body: `count`, `seed`, `set`, `background`, `size`, `ttl_days`. Returns `{"count", "avatars"}`, where each avatar has `id`, `seed`, `seed_short`, `set`, `background`, `size` and `expires_at`. |
+| `GET` | `/preview` | Live PNG preview. Query: `set`, `background`, `size` (16 to 1024, default 300). |
+| `GET` | `/avatar/{id}` | Cached PNG owned by the session. |
+| `DELETE` | `/avatar/{id}` | Delete an avatar owned by the session. |
+| `GET` | `/download/{id}` | Download one PNG. |
+| `GET` | `/download-all` | ZIP of the session avatars. |
+| `POST` | `/clear-all` | Delete every avatar in the session. |
+| `GET` | `/static/{*path}` | File from `STATIC_DIR`. |
+| `GET` | `/pkg/{*path}` | cargo-leptos hydration bundle; `404` when not built. |
+| `GET` | `/__leptos` | Static page rendered by the Leptos migration slice. |
+| `POST` | `/__leptos/api/generate` | Server function used by the hydrated form; same generation core as `/generate`. |
+
+```bash
+curl -c cookies.txt -X POST http://localhost:8080/generate \
+  -H 'content-type: application/json' \
+  -d '{"count":3,"seed":"hello","set":"set2","background":"bg1","size":200,"ttl_days":1}'
+curl -b cookies.txt http://localhost:8080/
+```
+
+## Project layout
+
+The root `Cargo.toml` is a virtual workspace. All Rust crates live under
+`crates/` and keep the package name.
+
+```text
+crates/avatar-generator/   Axum app: src/ (entities, migrations, store), tests/
+crates/avatar-leptos/      Leptos SSR page, copy, generate server function
+crates/avatar-workers/     Cloudflare Workers deployment (own Cargo workspace)
+static/                    CSS, JS and favicons served under /static
+compose.yaml               PostgreSQL and the app for local development
+```
+
+`crates/avatar-workers` keeps its own workspace because it builds for wasm32
+with `worker-build` and deploys with Wrangler. Both deployments use the shared
+`static/` directory; the Worker embeds it at build time. The Worker does not
+use PostgreSQL or SeaORM.
 
 ## Docker
 
 ```bash
-mkdir -p $PWD/data
-# chown requires host root privileges (uses sudo, or initialize inside the container)
-sudo chown 10001:10001 $PWD/data
-docker run --rm -p 8080:8080 -v "$PWD/data:/data" avatar-generator
+docker compose up --build
 ```
 
-The image builds with `cargo-chef`, runs as a non-root user (UID 10001), ships
-`ca-certificates`, and exposes port `8080`. Creating the directory beforehand
-and chowning it to the image's user ensures the first `Store::save` can create
-the PNG and `index.json` without a 502 error. If you do not have host root,
-use `sudo` for the `chown` step or initialize the mount inside a throwaway
-root container before starting the server:
+This starts PostgreSQL 17 and the app on <http://localhost:8080>; the app
+applies migrations on startup. To run the image separately, build it and pass
+`-e DATABASE_URL=...` pointing at a reachable PostgreSQL instance:
 
 ```bash
-docker run --rm -v "$PWD/data:/data" busybox sh -c 'chown 10001:10001 /data'
-docker run --rm -p 8080:8080 -v "$PWD/data:/data" avatar-generator
+docker build -t avatar-generator .
+docker run --rm -p 8080:8080 -e DATABASE_URL="$DATABASE_URL" avatar-generator
 ```
 
-Alternatively, a named volume can be used:
-
-```bash
-docker run --rm -p 8080:8080 -v avatar-generator-data:/data avatar-generator
-```
-
-## API
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/healthz` | Liveness probe, returns `ok`. |
-| `GET` | `/__leptos` | Static page rendered by Leptos SSR (migration slice). |
-| `GET` | `/` | Rendered gallery for the current session. |
-| `GET` | `/preview` | PNG preview for the UI. Query: `set`, `background`, `size`. |
-| `POST` | `/generate` | Generate a batch. JSON: `count`, `seed`, `set`, `background`, `size`, `ttl_days`. |
-| `GET` | `/avatar/:id` | Cached PNG for an avatar. |
-| `GET` | `/download/:id` | Download a single PNG. |
-| `DELETE` | `/avatar/:id` | Delete an avatar owned by the session. |
-| `GET` | `/download-all` | ZIP of the session's avatars. |
-| `POST` | `/clear-all` | Delete every avatar in the session. |
-
-Example:
-
-```bash
-curl -X POST http://localhost:8080/generate \
-  -H 'content-type: application/json' \
-  -d '{"count":3,"seed":"hello","set":"set2","background":"bg1","size":200,"ttl_days":1}'
-```
-
+The image builds with `cargo-chef`, runs as UID 10001, includes
+`ca-certificates` and exposes port `8080`.
 
 ## Cloudflare Workers
 
-`workers/` is a Rust Worker that serves the same HTTP contract with R2 for
-PNG bytes, KV for the session index, rate limiting bindings and a `*/10` cron
-for expiry. It runs in waves of at most six upstream requests and refuses a
-batch that does not fit `MAX_SUBREQUESTS` with a typed 503. See
-`workers/README.md` for bindings and deploy, and `workers/ACCEPTANCE.md` for
-the checklist and the differences from this server.
+`crates/avatar-workers/` serves the same HTTP contract on Cloudflare Workers
+with R2 for PNG bytes and session records, Rate Limiting bindings and a `*/10`
+cron for expiry. It sends upstream requests in waves of at most six and refuses
+a batch that does not fit `MAX_SUBREQUESTS` with a typed 503. Bindings, deploy
+steps and Free plan limits are in `crates/avatar-workers/README.md`. The QA
+checklist and the differences from the app are in
+`crates/avatar-workers/ACCEPTANCE.md`. The Worker uses R2 and does not use
+PostgreSQL or SeaORM.
 
 ## Development
 
+Tests and coverage need PostgreSQL:
+
 ```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test --all-targets
-cargo audit
-cargo llvm-cov --all-targets --fail-under-lines 90 --fail-under-regions 90
+docker compose up -d db
+export DATABASE_URL=postgres://avatar:avatar@localhost:5432/avatar_generator
 ```
 
-Unit tests cover seed hashing, request validation, and expiry cleanup with a
-temporary directory. Integration tests drive the real Axum router against a
-`wiremock` fake upstream, so tests never call RoboHash.
+```bash
+make check
+make coverage
+cargo audit
+cargo leptos build -p avatar-leptos
+```
+
+`make check` runs the format check, Clippy and the test suite for both
+workspace crates. `make coverage` runs `cargo llvm-cov` for the app and for
+`avatar-leptos` and fails on any `DA:<line>,0` record outside the process
+entrypoints (`src/main.rs`) and third-party `/registry/` paths, so coverage
+stays at 100% of measured lines. CI enforces the same gate.
+
+Clippy enables the `all`, `pedantic`, `nursery` and `cargo` groups at deny
+level in `Cargo.toml`; `AGENTS.md` lists the repository conventions. CI also
+runs `cargo audit`, the Leptos wasm build and the Worker checks in
+`crates/avatar-workers/README.md`.
+
+Unit tests live beside the code under `#[cfg(test)]`. Integration tests drive
+the real Axum router against a `wiremock` fake upstream and a PostgreSQL
+database from `DATABASE_URL`; each test creates its own schema, so point the
+tests at a disposable database. Tests never call RoboHash.

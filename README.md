@@ -49,9 +49,8 @@ asset. The interface ships in Portuguese (pt-BR, default) and English (en).
   with `cargo binstall rust-code-analysis-cli`.
 - `cmake` and a C compiler for the `aws-lc-rs` provider used by post-quantum
   TLS; the Docker build installs both in its builder stage.
-- Node.js 18 or newer and Playwright for `make e2e` (`cd e2e && npm ci` and
-  `cd e2e && npx playwright install chromium`, or set
-  `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to a local Chromium binary).
+- Chromium or Google Chrome for `make e2e`; `E2E_CHROME` overrides the
+  browser binary detected from the system paths.
 - Optional: Docker for the container image. Worker deployment tooling is
   listed in `crates/avatar-workers/README.md`.
 
@@ -169,7 +168,7 @@ The root `Cargo.toml` is a virtual workspace. All Rust crates live under
 crates/avatar-generator/   Axum app: src/ (public API, entities, migrations, store), tests/
 crates/avatar-leptos/      Leptos SSR page, copy, generate server function
 crates/avatar-workers/     Cloudflare Workers deployment (own Cargo workspace)
-e2e/                       Playwright browser and HTTP API tests
+e2e/                       Rust browser and HTTP end-to-end tests
 static/                    CSS, JS and favicons served under /static
 compose.yaml               PostgreSQL and the app for local development
 Makefile                   check, complexity, coverage, e2e targets
@@ -177,9 +176,10 @@ rust-toolchain.toml        Stable toolchain, rustfmt, Clippy and wasm32 target
 ```
 
 `crates/avatar-workers` keeps its own workspace because it builds for wasm32
-with `worker-build` and deploys with Wrangler. Both deployments use the shared
-`static/` directory; the Worker embeds it at build time. The Worker does not
-use PostgreSQL or SeaORM.
+with `worker-build` and deploys with Wrangler. `e2e/` is also a separate
+workspace so its Chromium driver stays out of the application dependency
+graph. Both deployments use the shared `static/` directory; the Worker embeds
+it at build time. The Worker does not use PostgreSQL or SeaORM.
 
 ## Development
 
@@ -214,11 +214,11 @@ layout and report false uncovered lines.
 ### Browser tests
 
 `make e2e` builds the app and Leptos hydration bundle, starts the real server
-against PostgreSQL and a mock RoboHash upstream, runs the Playwright browser
-and HTTP API flows, and enforces 100% line coverage for `static/app.js` and
-`static/hydrate.js`. `make coverage-all` runs both the Rust and browser
-coverage gates. The E2E suite requires PostgreSQL, `cargo-leptos`, Node.js 18+
-and a Chromium binary.
+against PostgreSQL and a mock RoboHash upstream, runs the Rust browser and HTTP
+end-to-end flows in `e2e/`, and enforces 100% line coverage for `static/app.js`
+and `static/hydrate.js`. `make coverage-all` runs both the Rust and browser
+coverage gates. The E2E suite requires PostgreSQL, `cargo-leptos`, and Chromium
+or Google Chrome; set `E2E_CHROME` to override the browser binary.
 
 ### Complexity and pre-commit
 

@@ -1,5 +1,6 @@
 # Build output
 /target
+e2e/target/
 **/*.rs.bk
 lcov.info
 
@@ -17,6 +18,3 @@ Thumbs.db
 
 # E2E
 node_modules/
-e2e/.coverage/
-e2e/test-results/
-e2e/playwright-report/

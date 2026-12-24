@@ -79,6 +79,6 @@ coverage-all: coverage e2e
 e2e:
 	cargo build -p avatar-generator
 	cargo leptos build -p avatar-leptos
-	cd e2e && if [ ! -d node_modules ]; then npm ci; fi
-	cd e2e && npm test
-	cd e2e && npm run coverage
+	cargo fmt --manifest-path e2e/Cargo.toml -- --check
+	CARGO_TARGET_DIR=target cargo clippy --manifest-path e2e/Cargo.toml --all-targets -- -D warnings
+	CARGO_TARGET_DIR=target cargo test --manifest-path e2e/Cargo.toml -- --test-threads=1

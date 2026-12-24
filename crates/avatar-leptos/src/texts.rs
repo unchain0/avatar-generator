@@ -9,26 +9,29 @@ pub enum Lang {
 }
 
 impl Lang {
-    pub fn parse(value: &str) -> Self {
+    #[must_use]
+    pub const fn parse(value: &str) -> Self {
         if value.eq_ignore_ascii_case("en") {
-            Lang::En
+            Self::En
         } else {
-            Lang::PtBr
+            Self::PtBr
         }
     }
 
     /// HTML `lang` attribute value, also used as the language cookie identity.
-    pub fn code(self) -> &'static str {
+    #[must_use]
+    pub const fn code(self) -> &'static str {
         match self {
-            Lang::En => "en",
-            Lang::PtBr => "pt-br",
+            Self::En => "en",
+            Self::PtBr => "pt-br",
         }
     }
 
+    #[must_use]
     pub fn texts(self) -> Texts {
         match self {
-            Lang::En => EN,
-            Lang::PtBr => PT_BR,
+            Self::En => EN,
+            Self::PtBr => PT_BR,
         }
     }
 }

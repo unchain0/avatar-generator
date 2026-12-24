@@ -2,7 +2,9 @@
 name = "avatar-leptos"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.94"
+description = "Leptos SSR slice for avatar-generator"
+publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -54,3 +56,6 @@ site-root = "target/site"
 site-pkg-dir = "pkg"
 bin-features = ["server"]
 lib-features = ["hydrate"]
+
+[lints]
+workspace = true

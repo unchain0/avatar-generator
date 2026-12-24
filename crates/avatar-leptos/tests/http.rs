@@ -1,4 +1,4 @@
-//! Contrato HTTP da fatia: `cargo leptos build` + rotas com texto estável.
+//! HTTP contract of the slice: `cargo leptos build` plus routes with stable text.
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

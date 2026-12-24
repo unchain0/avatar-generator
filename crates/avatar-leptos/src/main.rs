@@ -1,4 +1,4 @@
-//! Servidor da fatia Leptos: `/healthz` e `/__leptos`.
+//! Leptos slice server: `/healthz` and `/__leptos`.
 
 #[cfg(feature = "server")]
 #[tokio::main]

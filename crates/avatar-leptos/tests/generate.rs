@@ -51,7 +51,7 @@ impl AvatarGenerator for Stub {
                     message: "count must be between 1 and 50".to_owned(),
                 });
             }
-            Ok(vec![Stub::view()])
+            Ok(vec![Self::view()])
         })
     }
 }

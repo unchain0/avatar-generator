@@ -20,6 +20,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
   RUST_BACKTRACE: 1
   DATABASE_URL: postgres://postgres:postgres@localhost:5432/avatar_test
 
@@ -29,7 +30,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       app: ${{ steps.filter.outputs.app }}
-      leptos: ${{ steps.filter.outputs.leptos }}
       workers: ${{ steps.filter.outputs.workers }}
       docker: ${{ steps.filter.outputs.docker }}
       e2e: ${{ steps.filter.outputs.e2e }}
@@ -50,12 +50,6 @@ jobs:
               - 'crates/avatar-generator/**'
               - 'crates/avatar-leptos/**'
               - 'static/**'
-              - '.github/workflows/**'
-            leptos:
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'rust-toolchain.toml'
-              - 'crates/avatar-leptos/**'
               - '.github/workflows/**'
             workers:
               - 'crates/avatar-workers/**'
@@ -84,20 +78,6 @@ jobs:
               - 'rust-toolchain.toml'
               - '.github/workflows/**'
 
-  complexity:
-    needs: changes
-    if: needs.changes.outputs.app == 'true' || needs.changes.outputs.workers == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/cache-cargo-install-action@v3
-        with:
-          tool: rust-code-analysis-cli@0.0.25
-      - name: Cyclomatic complexity
-        run: make complexity
-
   test:
     needs: changes
     if: needs.changes.outputs.app == 'true'
@@ -122,16 +102,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed # v1
+      - uses: Swatinem/rust-cache@v2
         with:
-          version: v2.0.0
-          pr-comment: false
-      - name: Format
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test
-        run: cargo test --workspace --all-targets
+          workspaces: . -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/cache-cargo-install-action@v3
+        with:
+          tool: rust-code-analysis-cli@0.0.25
+      - uses: taiki-e/cache-cargo-install-action@v3
+        with:
+          tool: cargo-audit
+      - name: Checks (complexity, format, Clippy, tests)
+        run: make check
+      - name: Audit dependencies
+        run: cargo audit
 
   coverage:
     needs: changes
@@ -160,39 +144,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: . -> target
-      - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@v2
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/cache-cargo-install-action@v3
         with:
           tool: cargo-llvm-cov
       - name: Coverage (100% of measured lines)
         run: make coverage
 
-  leptos:
-    needs: changes
-    if: needs.changes.outputs.leptos == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: . -> target
-          cache-directories: ~/.cache/cargo-leptos
-      - name: Install cargo-leptos
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-leptos@0.3.10
-      - name: Leptos build
-        run: cargo leptos build -p avatar-leptos
-
   e2e:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:17-alpine
@@ -215,21 +178,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: . -> target
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: e2e/package-lock.json
-      - name: Install cargo-leptos
-        uses: taiki-e/install-action@v2
+          cache-directories: ~/.cache/cargo-leptos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/cache-cargo-install-action@v3
         with:
           tool: cargo-leptos@0.3.10
-      - name: Install E2E dependencies
-        working-directory: e2e
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
-      - name: End-to-end tests and JS coverage
+      - name: Rust end-to-end tests and JS coverage
         run: make e2e
 
   workers:
@@ -249,6 +203,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates/avatar-workers -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/cache-cargo-install-action@v3
+        with:
+          tool: rust-code-analysis-cli@0.0.25
+      - uses: taiki-e/cache-cargo-install-action@v3
+        with:
+          tool: cargo-audit
+      - uses: taiki-e/cache-cargo-install-action@v3
+        with:
+          tool: worker-build@0.9
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy (host contract)
@@ -257,27 +221,12 @@ jobs:
         run: cargo clippy --target wasm32-unknown-unknown --lib -- -D warnings
       - name: Test the HTTP contract
         run: cargo test --all-targets
-      - name: Install worker-build
-        uses: taiki-e/cache-cargo-install-action@v3
-        with:
-          tool: worker-build@0.9
-      - name: Build the Worker
-        run: worker-build --release
-
-  audit:
-    needs: changes
-    if: needs.changes.outputs.app == 'true' || needs.changes.outputs.workers == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Install cargo-audit
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-audit
+      - name: Cyclomatic complexity
+        run: make -C ../.. complexity
       - name: Audit dependencies
         run: cargo audit
+      - name: Build the Worker
+        run: worker-build --release
 
   docker:
     needs: [test, changes]

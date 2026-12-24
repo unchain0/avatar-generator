@@ -250,10 +250,10 @@ pub fn validate_generate_request(
     }
 
     let seed = req.seed.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    if let Some(seed) = seed {
-        if seed.chars().count() > MAX_SEED_LEN {
-            return Err(ValidationError::SeedTooLong);
-        }
+    if let Some(seed) = seed
+        && seed.chars().count() > MAX_SEED_LEN
+    {
+        return Err(ValidationError::SeedTooLong);
     }
 
     let ttl_days = req.ttl_days.map_or(default_ttl_days, i64::from);
@@ -678,10 +678,12 @@ mod tests {
     fn blank_seed_is_random_and_seed_length_counts_characters() {
         let mut req = base_request();
         req.seed = Some("   ".into());
-        assert!(validate_generate_request(&req, DEFAULT_TTL_DAYS)
-            .unwrap()
-            .seed
-            .is_none());
+        assert!(
+            validate_generate_request(&req, DEFAULT_TTL_DAYS)
+                .unwrap()
+                .seed
+                .is_none()
+        );
 
         let mut req = base_request();
         req.seed = Some("ç".repeat(MAX_SEED_LEN));
@@ -837,9 +839,11 @@ mod tests {
         assert_eq!(AppError::Misconfigured.status(), 500);
         assert_eq!(AppError::Storage.status(), 500);
         assert_eq!(AppError::StorageUnavailable.status(), 503);
-        assert!(AppError::Validation("bad".into())
-            .json_body()
-            .contains("\"error\":\"bad\""));
+        assert!(
+            AppError::Validation("bad".into())
+                .json_body()
+                .contains("\"error\":\"bad\"")
+        );
     }
 
     #[test]
@@ -942,9 +946,11 @@ mod tests {
     fn a_session_admits_batches_until_the_cap() {
         let now = Utc::now();
         let mut index = SessionIndex::default();
-        assert!(index
-            .admit(u32::try_from(MAX_SESSION_AVATARS).unwrap())
-            .is_ok());
+        assert!(
+            index
+                .admit(u32::try_from(MAX_SESSION_AVATARS).unwrap())
+                .is_ok()
+        );
         for i in 0..MAX_SESSION_AVATARS {
             index.records.push(record(&format!("seed-{i}"), "s", 1));
         }

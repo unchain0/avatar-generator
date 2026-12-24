@@ -1,19 +1,19 @@
-use crate::models::{
-    derive_seed, random_base_seed, validate_generate_request, validate_preview_size, AvatarOptions,
-    AvatarRecord, AvatarView, Background, GenerateRequest, GenerateResponse, PreviewQueryError,
-    RoboSet, PREVIEW_DEFAULT_SIZE,
-};
-use crate::upstream::{avatar_url, fetch_avatar, UpstreamError};
 use crate::AppState;
+use crate::models::{
+    AvatarOptions, AvatarRecord, AvatarView, Background, GenerateRequest, GenerateResponse,
+    PREVIEW_DEFAULT_SIZE, PreviewQueryError, RoboSet, derive_seed, random_base_seed,
+    validate_generate_request, validate_preview_size,
+};
+use crate::upstream::{UpstreamError, avatar_url, fetch_avatar};
 use avatar_leptos::{IndexProps, Lang};
 use axum::{
+    Json,
     extract::{ConnectInfo, Path as AxumPath, Query, State},
     http::{
-        header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, SET_COOKIE},
         HeaderMap, HeaderValue, StatusCode,
+        header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, SET_COOKIE},
     },
     response::{Html, IntoResponse, Response},
-    Json,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use std::io::{Cursor, Write};
@@ -21,8 +21,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use tracing::{error, warn};
 use uuid::Uuid;
-use zip::write::{SimpleFileOptions, ZipWriter};
 use zip::CompressionMethod;
+use zip::write::{SimpleFileOptions, ZipWriter};
 
 const SESSION_COOKIE: &str = "avatar_session_id";
 const LANG_COOKIE: &str = "lang";
@@ -781,9 +781,8 @@ pub async fn static_file(
 
 /// Serves the cargo-leptos bundle from `LEPTOS_SITE_ROOT/pkg`. A missing
 /// bundle is a 404: the page keeps working through `app.js` alone.
-pub async fn pkg_file(AxumPath(path): AxumPath<String>) -> Response {
-    let root = std::env::var("LEPTOS_SITE_ROOT").unwrap_or_else(|_| "target/site".to_string());
-    let base = Path::new(&root).join("pkg");
+pub async fn pkg_file(State(state): State<AppState>, AxumPath(path): AxumPath<String>) -> Response {
+    let base = state.config.leptos_site_root.join("pkg");
     let Some(file_path) = safe_join(&base, &path) else {
         return (StatusCode::NOT_FOUND, "not found").into_response();
     };
@@ -948,6 +947,7 @@ mod extra_tests {
             port: 0,
             database_url: crate::config::DEFAULT_DATABASE_URL.to_string(),
             static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
+            leptos_site_root: PathBuf::from("target/site"),
             robohash_base: base.to_string(),
             default_ttl_days: 1,
             cleanup_interval_secs: 600,
@@ -998,10 +998,12 @@ mod extra_tests {
         let db = crate::test_support::TestDb::new(crate::store::Limits::default()).await;
         let state = state(db.store.clone(), "not a url");
         warm_key(&state, RoboSet::Set1, Background::None, 80, 1).await;
-        assert!(state
-            .preview_cache
-            .get(&("set1-none".to_string(), 80))
-            .is_none());
+        assert!(
+            state
+                .preview_cache
+                .get(&("set1-none".to_string(), 80))
+                .is_none()
+        );
     }
 }
 
@@ -1054,6 +1056,7 @@ mod warm_failure_tests {
                 port: 0,
                 database_url: crate::config::DEFAULT_DATABASE_URL.to_string(),
                 static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
+                leptos_site_root: PathBuf::from("target/site"),
                 robohash_base: "not a url".to_string(),
                 default_ttl_days: 1,
                 cleanup_interval_secs: 600,
@@ -1070,9 +1073,11 @@ mod warm_failure_tests {
         );
 
         warm_key(&state, RoboSet::Set1, Background::None, 80, 2).await;
-        assert!(state
-            .preview_cache
-            .get(&("set1-none".to_string(), 80))
-            .is_none());
+        assert!(
+            state
+                .preview_cache
+                .get(&("set1-none".to_string(), 80))
+                .is_none()
+        );
     }
 }

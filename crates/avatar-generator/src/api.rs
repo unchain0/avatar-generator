@@ -1,20 +1,20 @@
 //! Public versioned API over `RoboHash`.
 
+use crate::AppState;
 use crate::models::{
-    derive_seed, random_base_seed, validate_preview_size, AvatarOptions, Background, RoboSet,
-    MAX_COUNT, MAX_SEED_LEN, MIN_COUNT, PREVIEW_DEFAULT_SIZE,
+    AvatarOptions, Background, MAX_COUNT, MAX_SEED_LEN, MIN_COUNT, PREVIEW_DEFAULT_SIZE, RoboSet,
+    derive_seed, random_base_seed, validate_preview_size,
 };
 use crate::upstream::{avatar_url, fetch_avatar};
-use crate::AppState;
 use axum::{
+    Json, Router,
     body::Body,
-    extract::{rejection::JsonRejection, ConnectInfo, Path as AxumPath, RawQuery, State},
+    extract::{ConnectInfo, Path as AxumPath, RawQuery, State, rejection::JsonRejection},
     http::{
-        header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, RETRY_AFTER},
         HeaderMap, HeaderValue, StatusCode,
+        header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, RETRY_AFTER},
     },
     response::{IntoResponse, Response},
-    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -450,8 +450,7 @@ pub(crate) async fn index() -> Json<ApiIndex> {
     Json(ApiIndex {
         name: "avatar-generator",
         version: "v1",
-        description:
-            "RoboHash-compatible avatar rendering with metadata, batch generation and ETags",
+        description: "RoboHash-compatible avatar rendering with metadata, batch generation and ETags",
         openapi: "/api/v1/openapi.json",
         endpoints: vec![
             ApiEndpoint {
@@ -877,14 +876,16 @@ mod tests {
                 avatar: cached(),
             },
         );
-        assert!(cache
-            .get(&(
-                "old".to_string(),
-                "set1".to_string(),
-                "none".to_string(),
-                300
-            ))
-            .is_none());
+        assert!(
+            cache
+                .get(&(
+                    "old".to_string(),
+                    "set1".to_string(),
+                    "none".to_string(),
+                    300
+                ))
+                .is_none()
+        );
 
         let capacity = u32::try_from(API_CACHE_CAPACITY).unwrap();
         for size in 16..=16 + capacity {
@@ -900,14 +901,16 @@ mod tests {
         }
         let entries = cache.entries.lock().unwrap();
         assert!(entries.len() <= API_CACHE_CAPACITY);
-        assert!(entries
-            .get(&(
-                "seed".to_string(),
-                "set1".to_string(),
-                "none".to_string(),
-                16
-            ))
-            .is_none());
+        assert!(
+            entries
+                .get(&(
+                    "seed".to_string(),
+                    "set1".to_string(),
+                    "none".to_string(),
+                    16
+                ))
+                .is_none()
+        );
         drop(entries);
     }
 
@@ -987,9 +990,11 @@ mod tests {
                 .unwrap();
             let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(payload["code"], code);
-            assert!(payload["error"]
-                .as_str()
-                .is_some_and(|text| !text.is_empty()));
+            assert!(
+                payload["error"]
+                    .as_str()
+                    .is_some_and(|text| !text.is_empty())
+            );
         }
     }
 

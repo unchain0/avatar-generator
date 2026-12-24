@@ -6,16 +6,16 @@ use avatar_generator::{
     app, build_state, config::Config, config::DEFAULT_DATABASE_URL, store::Limits,
 };
 use axum::{
-    body::Body,
-    http::{header, HeaderMap, Request, StatusCode},
     Router,
+    body::Body,
+    http::{HeaderMap, Request, StatusCode, header},
 };
 use common::TestDb;
 use http_body_util::BodyExt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use tower::ServiceExt;
-use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake";
 
@@ -32,6 +32,7 @@ async fn router(server: &MockServer, db: &TestDb, rate_limit: u32) -> Router {
         port: 0,
         database_url: DEFAULT_DATABASE_URL.to_string(),
         static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
+        leptos_site_root: PathBuf::from("target/site"),
         robohash_base: server.uri(),
         default_ttl_days: 1,
         cleanup_interval_secs: 600,

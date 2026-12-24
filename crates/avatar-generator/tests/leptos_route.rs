@@ -6,9 +6,9 @@ use avatar_generator::{
     app, build_state, config::Config, config::DEFAULT_DATABASE_URL, store::Limits,
 };
 use axum::{
-    body::Body,
-    http::{header, HeaderMap, Request, StatusCode},
     Router,
+    body::Body,
+    http::{HeaderMap, Request, StatusCode, header},
 };
 use common::TestDb;
 use http_body_util::BodyExt;
@@ -28,6 +28,7 @@ fn router(db: &TestDb) -> Router {
         port: 0,
         database_url: DEFAULT_DATABASE_URL.to_string(),
         static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
+        leptos_site_root: PathBuf::from("target/site"),
         robohash_base: "https://robohash.org".to_string(),
         default_ttl_days: 1,
         cleanup_interval_secs: 600,

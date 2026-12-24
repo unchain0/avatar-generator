@@ -8,7 +8,7 @@ use avatar_generator::{
 };
 use axum::{
     body::Body,
-    http::{header, HeaderMap, Request, StatusCode},
+    http::{HeaderMap, Request, StatusCode, header},
 };
 use common::TestDb;
 use http_body_util::BodyExt;
@@ -16,11 +16,12 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
-fn config() -> Config {
+fn config(site_root: PathBuf) -> Config {
     Config {
         port: 0,
         database_url: DEFAULT_DATABASE_URL.to_string(),
         static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
+        leptos_site_root: site_root,
         robohash_base: "https://robohash.org".to_string(),
         default_ttl_days: 1,
         cleanup_interval_secs: 600,
@@ -35,8 +36,8 @@ fn config() -> Config {
     }
 }
 
-fn router(db: &TestDb) -> axum::Router {
-    app(build_state(config(), db.store()))
+fn router(db: &TestDb, site_root: PathBuf) -> axum::Router {
+    app(build_state(config(site_root), db.store()))
 }
 
 async fn get(router: &axum::Router, uri: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
@@ -79,8 +80,7 @@ async fn pkg_serves_the_bundle_and_misses_are_not_found() {
     chmod(&pkg.join("locked.js"), 0o000);
     std::fs::create_dir(pkg.join("folder")).unwrap();
 
-    std::env::set_var("LEPTOS_SITE_ROOT", site.path());
-    let app = router(&db);
+    let app = router(&db, site.path().to_path_buf());
 
     let (status, headers, body) = get(&app, "/pkg/avatar-leptos.js").await;
     assert_eq!(status, StatusCode::OK);
@@ -118,7 +118,7 @@ async fn pkg_serves_the_bundle_and_misses_are_not_found() {
     chmod(&pkg.join("locked.js"), 0o644);
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 
-    std::env::set_var("LEPTOS_SITE_ROOT", site.path().join("absent"));
+    let app = router(&db, site.path().join("absent"));
     let (status, _, _) = get(&app, "/pkg/avatar-leptos.js").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }

@@ -2,12 +2,12 @@ mod support;
 
 use anyhow::{Context, Result};
 use chromiumoxide::browser::Browser;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::time::Duration;
 use support::{
-    click, count, eval, fill, js_str, open_fallback, open_fallback_with, open_hydrated, run_js,
-    select, text, wait_attr, wait_class, wait_count, wait_focused, wait_for, wait_text, wait_value,
-    workspace_root, BrowserHarness, CoverageCollector, PageSession, TestServer,
+    BrowserHarness, CoverageCollector, PageSession, TestServer, click, count, eval, fill, js_str,
+    open_fallback, open_fallback_with, open_hydrated, run_js, select, text, wait_attr, wait_class,
+    wait_count, wait_focused, wait_for, wait_text, wait_value, workspace_root,
 };
 use tokio::time::sleep;
 
@@ -144,22 +144,25 @@ async fn public_api_static_assets_and_session_routes_work_end_to_end() -> Result
         .send()
         .await?;
     assert!(css.status().is_success());
-    assert!(css
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.contains("text/css")));
+    assert!(
+        css.headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.contains("text/css"))
+    );
 
     let bundle = client
         .get(format!("{base}/pkg/avatar-leptos.js"))
         .send()
         .await?;
     assert!(bundle.status().is_success());
-    assert!(bundle
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.contains("javascript")));
+    assert!(
+        bundle
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.contains("javascript"))
+    );
 
     session_routes_work_end_to_end(&client, base).await
 }
@@ -215,11 +218,13 @@ async fn session_routes_work_end_to_end(client: &reqwest::Client, base: &str) ->
         .send()
         .await?;
     assert_eq!(archive.status().as_u16(), 200);
-    assert!(archive
-        .headers()
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.contains("application/zip")));
+    assert!(
+        archive
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.contains("application/zip"))
+    );
     assert!(archive.bytes().await?.starts_with(b"PK\x03\x04"));
 
     let deleted = client
@@ -547,9 +552,11 @@ async fn ui_archive_flows(
     .await?;
     let downloads: Vec<Value> = eval(page, "window.__downloads").await?;
     assert_eq!(downloads[0]["download"], "avatars.zip");
-    assert!(downloads[0]["href"]
-        .as_str()
-        .is_some_and(|href| href.starts_with("blob:")));
+    assert!(
+        downloads[0]["href"]
+            .as_str()
+            .is_some_and(|href| href.starts_with("blob:"))
+    );
 
     for (mode, expected) in [
         ("404", "Não há avatares para baixar."),

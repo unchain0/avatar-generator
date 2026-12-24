@@ -34,7 +34,7 @@ asset. The interface ships in Portuguese (pt-BR, default) and English (en).
 
 ### Runtime
 
-- Rust 1.100 or newer (stable, pinned by `rust-toolchain.toml`).
+- Rust 1.100 or newer (stable, pinned by `rust-toolchain.toml`; edition 2024).
 - PostgreSQL 15 or newer reachable at runtime. Migrations apply when the
   store connects.
 - A RoboHash-compatible renderer reachable at runtime. `ROBOHASH_BASE_URL`
@@ -75,6 +75,7 @@ All settings come from the environment.
 | `PORT` | `8080` | HTTP listen port. |
 | `DATABASE_URL` | `postgres://avatar:avatar@localhost:5432/avatar_generator` | PostgreSQL connection used by SeaORM; migrations apply on startup. |
 | `STATIC_DIR` | `./static` | Directory served under `/static`. |
+| `LEPTOS_SITE_ROOT` | `target/site` | Directory whose `pkg/` subdirectory is served under `/pkg`. |
 | `ROBOHASH_BASE_URL` | `https://robohash.org` | Upstream avatar renderer base URL. |
 | `TTL_DAYS` | `1` | Default avatar lifetime in days, clamped to 1..=7. |
 | `TRUSTED_PROXY_CIDRS` | _(empty)_ | Comma-separated peer IPs or CIDRs whose `X-Forwarded-For` is trusted. Empty trusts no forwarded header. The VPS deploy sets the loopback Caddy peer, `127.0.0.1/32`. A malformed list stops boot with the variable named. |

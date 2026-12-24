@@ -489,16 +489,20 @@ mod tests {
     #[test]
     fn live_totals_rejects_a_missing_row() {
         let error = live_totals_from_row(None).unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("aggregate query returned no row"));
+        assert!(
+            error
+                .to_string()
+                .contains("aggregate query returned no row")
+        );
     }
 
     #[tokio::test]
     async fn connect_rejects_an_invalid_database_url() {
-        assert!(Store::connect("not a url", Limits::default())
-            .await
-            .is_err());
+        assert!(
+            Store::connect("not a url", Limits::default())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -531,20 +535,22 @@ mod tests {
             ErrorKind::InvalidInput
         );
         assert!(db.store().get("not-a-uuid").await.unwrap().is_none());
-        assert!(db
-            .store()
-            .read_owned_image("not-a-uuid", "s")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            db.store()
+                .read_owned_image("not-a-uuid", "s")
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert!(!db.store().delete_owned("not-a-uuid", "s").await.unwrap());
         assert!(db.store().get(ID_A).await.unwrap().is_none());
-        assert!(db
-            .store()
-            .read_owned_image(ID_A, "s")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            db.store()
+                .read_owned_image(ID_A, "s")
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             db.store().read_session_images(&[]).await.unwrap(),
             [] as [(String, Vec<u8>); 0]
@@ -574,12 +580,13 @@ mod tests {
             .unwrap();
 
         assert!(db.store().get(ID_A).await.unwrap().is_none());
-        assert!(db
-            .store()
-            .read_owned_image(ID_A, "s1")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            db.store()
+                .read_owned_image(ID_A, "s1")
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(db.store().list_session("s1").await.unwrap().len(), 1);
         assert_eq!(db.store().count_session("s1").await.unwrap(), 1);
         assert_eq!(db.store().cleanup_expired(now).await.unwrap(), 1);
@@ -619,12 +626,13 @@ mod tests {
             .unwrap();
 
         assert_eq!(db.store().clear_session("session-a").await.unwrap(), 2);
-        assert!(db
-            .store()
-            .list_session("session-a")
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            db.store()
+                .list_session("session-a")
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(db.store().list_session("session-b").await.unwrap().len(), 1);
         assert_eq!(db.store().clear_session("session-a").await.unwrap(), 0);
     }
@@ -642,12 +650,13 @@ mod tests {
         assert!(db.store().delete_owned(ID_A, "owner").await.unwrap());
         assert!(!db.store().delete_owned(ID_A, "owner").await.unwrap());
         assert!(db.store().get(ID_A).await.unwrap().is_none());
-        assert!(db
-            .store()
-            .read_owned_image(ID_A, "owner")
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            db.store()
+                .read_owned_image(ID_A, "owner")
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]

@@ -4,15 +4,15 @@
 use std::sync::Arc;
 
 use avatar_leptos::{
-    generate_avatar, serve_server_fn, AvatarGenerator, AvatarView, GenerateFailure, GenerateFuture,
-    GenerateRequest, GeneratorHandle,
+    AvatarGenerator, AvatarView, GenerateFailure, GenerateFuture, GenerateRequest, GeneratorHandle,
+    generate_avatar, serve_server_fn,
 };
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::routing::post;
-use axum::Router;
 use http_body_util::BodyExt;
-use leptos::prelude::{provide_context, Owner};
+use leptos::prelude::{Owner, provide_context};
 use tower::ServiceExt;
 
 const AVATAR: &str = r#"{"id":"0190f6f4-0000-7000-8000-000000000001","seed":"seed","seed_short":"seed","set":"set1","background":"none","size":100,"expires_at":"2026-01-02T03:04:05Z"}"#;

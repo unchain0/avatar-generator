@@ -1,5 +1,5 @@
 use axum::{
-    http::{header, HeaderMap, HeaderValue},
+    http::{HeaderMap, HeaderValue, header},
     response::Response,
 };
 use std::task::{Context, Poll};
@@ -129,10 +129,10 @@ mod failure_tests {
 mod tests {
     use super::*;
     use axum::{
-        body::Body,
-        http::{header, Request, StatusCode},
-        routing::get,
         Router,
+        body::Body,
+        http::{Request, StatusCode, header},
+        routing::get,
     };
     use tower::ServiceExt;
 

@@ -3,10 +3,10 @@
 //! attribute there is part of the contract.
 
 use crate::contract::{
-    AvatarOptions, AvatarRecord, AvatarView, Background, RoboSet, FREE_MAX_BATCH, MAX_TTL_DAYS,
+    AvatarOptions, AvatarRecord, AvatarView, Background, FREE_MAX_BATCH, MAX_TTL_DAYS, RoboSet,
     VALID_SIZES,
 };
-use crate::texts::{Texts, EN, PT_BR};
+use crate::texts::{EN, PT_BR, Texts};
 use serde::Serialize;
 use std::fmt::Write as _;
 

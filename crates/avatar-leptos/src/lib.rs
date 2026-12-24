@@ -11,13 +11,13 @@ pub mod generate;
 pub mod index;
 pub mod texts;
 
-pub use generate::{generate_avatar, GenerateFailure, GenerateRequest};
 #[cfg(feature = "server")]
-pub use generate::{serve_server_fn, AvatarGenerator, GenerateFuture, GeneratorHandle};
+pub use generate::{AvatarGenerator, GenerateFuture, GeneratorHandle, serve_server_fn};
+pub use generate::{GenerateFailure, GenerateRequest, generate_avatar};
 #[cfg(feature = "ssr")]
 pub use index::index_html;
 pub use index::{AvatarView, IndexPage, IndexProps, LangSwitch};
-pub use texts::{Lang, Texts, EN, PT_BR};
+pub use texts::{EN, Lang, PT_BR, Texts};
 
 use leptos::prelude::*;
 
@@ -237,7 +237,7 @@ fn submit_generate(document: web_sys::Document, request: GenerateRequest) {
 /// gallery keeps coming from the same server render.
 #[cfg(feature = "hydrate")]
 fn bind_generate_submit() {
-    use wasm_bindgen::{closure::Closure, JsCast};
+    use wasm_bindgen::{JsCast, closure::Closure};
 
     let document = leptos::prelude::document();
     let Some((form, form_element)) = form_elements() else {
@@ -263,7 +263,7 @@ fn bind_generate_submit() {
 #[cfg(feature = "hydrate")]
 fn bind_language_buttons() {
     use crate::index::switch_language;
-    use wasm_bindgen::{closure::Closure, JsCast};
+    use wasm_bindgen::{JsCast, closure::Closure};
 
     for code in ["pt-br", "en"] {
         let selector = format!("nav.lang button[data-lang=\"{code}\"]");

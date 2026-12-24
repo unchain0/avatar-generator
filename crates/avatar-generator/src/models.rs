@@ -211,10 +211,10 @@ pub fn validate_generate_request(
     }
 
     let seed = req.seed.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    if let Some(seed) = seed {
-        if seed.chars().count() > MAX_SEED_LEN {
-            return Err(ValidationError::SeedTooLong);
-        }
+    if let Some(seed) = seed
+        && seed.chars().count() > MAX_SEED_LEN
+    {
+        return Err(ValidationError::SeedTooLong);
     }
 
     let ttl_days = req.ttl_days.map_or(default_ttl_days, i64::from);

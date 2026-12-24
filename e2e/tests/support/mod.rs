@@ -1,6 +1,6 @@
 //! Shared server, browser, and JavaScript coverage helpers for the Rust e2e suite.
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use chromiumoxide::browser::{Browser, BrowserConfig};
 use chromiumoxide::cdp::browser_protocol::fetch::{
     ContinueRequestParams, EventRequestPaused, FailRequestParams,
@@ -19,15 +19,15 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, Instant};
+use tokio::time::{Instant, sleep};
 
 const TARGETS: [(&str, &str); 2] = [
     ("/static/app.js", "static/app.js"),
@@ -271,10 +271,10 @@ async fn wait_for_health(base_url: &str, child: &mut Child) -> Result<()> {
         if let Some(status) = child.try_wait()? {
             bail!("avatar-generator exited before becoming ready: {status}");
         }
-        if let Ok(response) = client.get(format!("{base_url}/healthz")).send().await {
-            if response.status().is_success() {
-                return Ok(());
-            }
+        if let Ok(response) = client.get(format!("{base_url}/healthz")).send().await
+            && response.status().is_success()
+        {
+            return Ok(());
         }
         if Instant::now() >= deadline {
             bail!("avatar-generator did not become ready at {base_url}");
@@ -816,10 +816,10 @@ impl Coverage {
                 .keys()
                 .copied()
                 .find(|url| script.url.ends_with(*url));
-            if let Some(key) = key {
-                if let Some(target) = self.targets.get_mut(key) {
-                    target.record(script);
-                }
+            if let Some(key) = key
+                && let Some(target) = self.targets.get_mut(key)
+            {
+                target.record(script);
             }
         }
         Ok(())

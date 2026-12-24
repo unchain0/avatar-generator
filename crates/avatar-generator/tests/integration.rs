@@ -5,15 +5,15 @@ use avatar_generator::{
     models::AvatarRecord, models::Background, models::RoboSet, store::Limits,
     with_http_layers_and_timeout,
 };
+use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
-use axum::http::{header, HeaderMap, Request, StatusCode};
-use axum::Router;
+use axum::http::{HeaderMap, Request, StatusCode, header};
 use chrono::{Duration as ChronoDuration, Utc};
 use common::TestDb;
 use http_body_util::BodyExt;
 use sea_orm::ConnectionTrait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -34,6 +34,7 @@ fn config(base_url: String, rate_limit: u32) -> Config {
         port: 0,
         database_url: DEFAULT_DATABASE_URL.to_string(),
         static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
+        leptos_site_root: PathBuf::from("target/site"),
         robohash_base: base_url,
         default_ttl_days: 1,
         cleanup_interval_secs: 600,
@@ -1581,7 +1582,9 @@ async fn archive_states_are_translated_in_the_page() {
     let (_, _, body) = send(&app, get("/", None)).await;
     let html = String::from_utf8(body).unwrap();
     assert!(html.contains(r#"data-msg-archive-empty="Não há avatares para baixar.""#));
-    assert!(html.contains(r#"data-msg-rate-limited="Muitos pedidos. Tente de novo em um minuto.""#));
+    assert!(
+        html.contains(r#"data-msg-rate-limited="Muitos pedidos. Tente de novo em um minuto.""#)
+    );
     assert!(html.contains(r#"data-msg-archive-ready="ZIP baixado.""#));
 
     let (_, _, body) = send(&app, get("/", Some("lang=en"))).await;

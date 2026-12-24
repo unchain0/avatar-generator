@@ -259,16 +259,20 @@ mod tests {
 
     #[test]
     fn error_messages_name_the_failure() {
-        assert!(UpstreamError::Request("timeout".to_string())
-            .to_string()
-            .contains("request failed: timeout"));
+        assert!(
+            UpstreamError::Request("timeout".to_string())
+                .to_string()
+                .contains("request failed: timeout")
+        );
         assert!(UpstreamError::Status(502).to_string().contains("502"));
         assert!(UpstreamError::Empty.to_string().contains("empty"));
         assert!(UpstreamError::TooLarge.to_string().contains("exceeded"));
         assert!(UpstreamError::NotAnImage.to_string().contains("not a PNG"));
-        assert!(UpstreamError::InvalidBase("bad".to_string())
-            .to_string()
-            .contains("invalid upstream base url: bad"));
+        assert!(
+            UpstreamError::InvalidBase("bad".to_string())
+                .to_string()
+                .contains("invalid upstream base url: bad")
+        );
     }
 
     async fn oversized_png() -> (
@@ -289,7 +293,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_avatar_rejects_a_chunked_body_over_the_limit() {
-        use axum::{routing::get, Router};
+        use axum::{Router, routing::get};
 
         let app = Router::new().route("/", get(oversized_png));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

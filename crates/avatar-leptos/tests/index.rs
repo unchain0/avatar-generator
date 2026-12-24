@@ -1,7 +1,7 @@
 //! The index component is the SSR contract for `GET /`: the document is
 //! complete and the gallery covers both the card and the empty state.
 
-use avatar_leptos::{index_html, AvatarView, IndexProps, Lang};
+use avatar_leptos::{AvatarView, IndexProps, Lang, index_html};
 
 fn avatar() -> AvatarView {
     AvatarView {

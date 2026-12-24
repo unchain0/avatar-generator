@@ -16,9 +16,9 @@ mod test_support;
 
 use crate::security::SecurityHeadersLayer;
 use axum::{
+    Router,
     http::StatusCode,
     routing::{get, post},
-    Router,
 };
 use config::Config;
 use rate::RateLimiter;
@@ -140,6 +140,7 @@ mod tests {
             port: 0,
             database_url: DEFAULT_DATABASE_URL.to_string(),
             static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
+            leptos_site_root: PathBuf::from("target/site"),
             robohash_base: "https://robohash.org".to_string(),
             default_ttl_days: 1,
             cleanup_interval_secs: 600,

@@ -9,8 +9,6 @@ use std::str::FromStr;
 
 use axum::http::HeaderMap;
 
-use crate::config::env_error;
-
 /// One IPv4 or IPv6 network, as written in `TRUSTED_PROXY_CIDRS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cidr {
@@ -70,11 +68,7 @@ fn split_cidr(text: &str) -> (&str, Option<&str>) {
 }
 
 const fn prefix_width(base: &IpAddr) -> u8 {
-    if base.is_ipv4() {
-        32
-    } else {
-        128
-    }
+    if base.is_ipv4() { 32 } else { 128 }
 }
 
 fn parse_prefix(prefix: &str, width: u8, value: &str) -> Result<u8, CidrError> {
@@ -115,16 +109,6 @@ pub fn parse_list(value: &str) -> Result<Vec<Cidr>, CidrError> {
         .collect()
 }
 
-/// Reads `TRUSTED_PROXY_CIDRS`; a malformed list stops the process at boot
-/// instead of silently trusting nobody or (worse) everybody.
-#[must_use]
-pub fn from_env() -> Vec<Cidr> {
-    std::env::var("TRUSTED_PROXY_CIDRS").map_or_else(
-        |_| Vec::new(),
-        |value| parse_list(&value).unwrap_or_else(|error| env_error("TRUSTED_PROXY_CIDRS", error)),
-    )
-}
-
 /// The address the limit is charged to.
 ///
 /// Trusted peer: walk `X-Forwarded-For` from the right, skipping our own
@@ -158,15 +142,13 @@ fn forwarded_ip(headers: &HeaderMap, trusted: &[Cidr]) -> Option<IpAddr> {
     if let Some(chain) = headers
         .get("x-forwarded-for")
         .and_then(|value| value.to_str().ok())
-    {
-        if let Some(client) = chain
+        && let Some(client) = chain
             .split(',')
             .rev()
             .filter_map(|hop| IpAddr::from_str(hop.trim()).ok())
             .find(|address| !trusted.iter().any(|network| network.contains(*address)))
-        {
-            return Some(client);
-        }
+    {
+        return Some(client);
     }
     headers
         .get("x-real-ip")
@@ -195,34 +177,50 @@ mod tests {
 
     #[test]
     fn parses_bare_addresses_and_prefixes() {
-        assert!(Cidr::parse("203.0.113.7")
-            .unwrap()
-            .contains("203.0.113.7".parse().unwrap()));
-        assert!(Cidr::parse("203.0.113.0/24")
-            .unwrap()
-            .contains("203.0.113.9".parse().unwrap()));
-        assert!(!Cidr::parse("203.0.113.0/24")
-            .unwrap()
-            .contains("198.51.100.9".parse().unwrap()));
-        assert!(Cidr::parse(" 2001:db8::/32 ")
-            .unwrap()
-            .contains("2001:db8::1".parse().unwrap()));
-        assert!(!Cidr::parse("2001:db8::/32")
-            .unwrap()
-            .contains("2001:db9::1".parse().unwrap()));
+        assert!(
+            Cidr::parse("203.0.113.7")
+                .unwrap()
+                .contains("203.0.113.7".parse().unwrap())
+        );
+        assert!(
+            Cidr::parse("203.0.113.0/24")
+                .unwrap()
+                .contains("203.0.113.9".parse().unwrap())
+        );
+        assert!(
+            !Cidr::parse("203.0.113.0/24")
+                .unwrap()
+                .contains("198.51.100.9".parse().unwrap())
+        );
+        assert!(
+            Cidr::parse(" 2001:db8::/32 ")
+                .unwrap()
+                .contains("2001:db8::1".parse().unwrap())
+        );
+        assert!(
+            !Cidr::parse("2001:db8::/32")
+                .unwrap()
+                .contains("2001:db9::1".parse().unwrap())
+        );
     }
 
     #[test]
     fn zero_prefix_matches_every_address_of_its_family() {
-        assert!(Cidr::parse("0.0.0.0/0")
-            .unwrap()
-            .contains("198.51.100.4".parse().unwrap()));
-        assert!(Cidr::parse("::/0")
-            .unwrap()
-            .contains("2001:db8::1".parse().unwrap()));
-        assert!(!Cidr::parse("0.0.0.0/0")
-            .unwrap()
-            .contains("2001:db8::1".parse().unwrap()));
+        assert!(
+            Cidr::parse("0.0.0.0/0")
+                .unwrap()
+                .contains("198.51.100.4".parse().unwrap())
+        );
+        assert!(
+            Cidr::parse("::/0")
+                .unwrap()
+                .contains("2001:db8::1".parse().unwrap())
+        );
+        assert!(
+            !Cidr::parse("0.0.0.0/0")
+                .unwrap()
+                .contains("2001:db8::1".parse().unwrap())
+        );
     }
 
     #[test]
@@ -233,9 +231,11 @@ mod tests {
                 "{bad}"
             );
         }
-        assert!(Cidr::parse("203.0.113.7")
-            .unwrap()
-            .contains("203.0.113.7".parse().unwrap()));
+        assert!(
+            Cidr::parse("203.0.113.7")
+                .unwrap()
+                .contains("203.0.113.7".parse().unwrap())
+        );
     }
 
     #[test]

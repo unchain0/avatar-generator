@@ -4,13 +4,13 @@ use avatar_generator::{
     app, build_state, config::Config, config::DEFAULT_DATABASE_URL, models::MAX_TOTAL_AVATARS,
     models::MAX_TOTAL_BYTES,
 };
+use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
-use axum::http::{header, HeaderMap, Request, StatusCode};
-use axum::Router;
+use axum::http::{HeaderMap, Request, StatusCode, header};
 use common::TestDb;
 use http_body_util::BodyExt;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -31,6 +31,7 @@ fn settings(base_url: String) -> Config {
         port: 0,
         database_url: DEFAULT_DATABASE_URL.to_string(),
         static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
+        leptos_site_root: PathBuf::from("target/site"),
         robohash_base: base_url,
         default_ttl_days: 1,
         cleanup_interval_secs: 600,
@@ -162,12 +163,16 @@ async fn api_index_and_openapi_are_served() {
         avatar_get["responses"]["200"]["content"]["image/png"]["schema"]["type"],
         "string"
     );
-    assert!(avatar_get["responses"]["200"]["headers"]
-        .get("ETag")
-        .is_some());
-    assert!(avatar_get["responses"]["200"]["headers"]
-        .get("X-Avatar-Sha256")
-        .is_some());
+    assert!(
+        avatar_get["responses"]["200"]["headers"]
+            .get("ETag")
+            .is_some()
+    );
+    assert!(
+        avatar_get["responses"]["200"]["headers"]
+            .get("X-Avatar-Sha256")
+            .is_some()
+    );
     assert!(avatar_get["responses"].get("304").is_some());
     assert!(avatar_get["responses"].get("429").is_some());
 
@@ -186,8 +191,8 @@ async fn api_index_and_openapi_are_served() {
         "#/components/schemas/BatchResponse"
     );
     assert_eq!(
-        spec["paths"]["/api/v1"]["get"]["responses"]["200"]["content"]["application/json"]
-            ["schema"]["$ref"],
+        spec["paths"]["/api/v1"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+            ["$ref"],
         "#/components/schemas/ApiIndex"
     );
     for schema in [
@@ -460,9 +465,11 @@ async fn batch_validation_errors_return_json_codes() {
         );
         let payload = json_body(&bytes);
         assert_eq!(payload["code"], code, "body: {body}");
-        assert!(payload["error"]
-            .as_str()
-            .is_some_and(|text| !text.is_empty()));
+        assert!(
+            payload["error"]
+                .as_str()
+                .is_some_and(|text| !text.is_empty())
+        );
     }
     assert!(server.received_requests().await.unwrap().is_empty());
 }

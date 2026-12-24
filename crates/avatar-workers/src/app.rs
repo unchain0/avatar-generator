@@ -10,28 +10,28 @@
 // are Rc-backed, so handler futures are never required to be Send.
 #![allow(clippy::future_not_send)]
 
-use crate::budget::{parse_concurrency, parse_limit, SubrequestBudget};
+use crate::budget::{SubrequestBudget, parse_concurrency, parse_limit};
 use crate::contract::{
+    AppError, AvatarOptions, AvatarRecord, AvatarView, Background, DEFAULT_TTL_DAYS,
+    GenerateRequest, GenerateResponse, MAX_ARCHIVE_BYTES, MAX_AVATAR_BYTES, MAX_TTL_DAYS,
+    META_EXPIRES_AT, PREVIEW_DEFAULT_SIZE, PREVIEW_SEED, PreviewQueryError, RoboSet, SessionIndex,
     archive_admission, avatar_key, avatar_url, cookie_value, derive_seed, is_png, random_base_seed,
     session_cookie, session_prefix, valid_session, validate_generate_request,
-    validate_preview_size, AppError, AvatarOptions, AvatarRecord, AvatarView, Background,
-    GenerateRequest, GenerateResponse, PreviewQueryError, RoboSet, SessionIndex, DEFAULT_TTL_DAYS,
-    MAX_ARCHIVE_BYTES, MAX_AVATAR_BYTES, MAX_TTL_DAYS, META_EXPIRES_AT, PREVIEW_DEFAULT_SIZE,
-    PREVIEW_SEED,
+    validate_preview_size,
 };
-use crate::html::{render_page, PageModel};
+use crate::html::{PageModel, render_page};
 use crate::texts::Lang;
 use crate::waves::waves;
-use crate::zipstream::{zip_stream, BlobSource, ChunkStream, ZipEntry, ZipError};
+use crate::zipstream::{BlobSource, ChunkStream, ZipEntry, ZipError, zip_stream};
 use chrono::Utc;
-use futures_util::future::{join_all, select, Either};
+use futures_util::future::{Either, join_all, select};
 use futures_util::{StreamExt, TryStreamExt as _};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
 use worker::{
-    console_error, console_warn, event, Bucket, Context, Delay, Env, Error, Fetch, Headers, Method,
-    Object, Request, Response, Result, RouteContext, Router, ScheduleContext, ScheduledEvent,
+    Bucket, Context, Delay, Env, Error, Fetch, Headers, Method, Object, Request, Response, Result,
+    RouteContext, Router, ScheduleContext, ScheduledEvent, console_error, console_warn, event,
 };
 
 const SESSION_COOKIE: &str = "avatar_session_id";
@@ -308,11 +308,10 @@ async fn fetch_with_timeout(request: Request) -> std::result::Result<Response, A
     let fetch = Fetch::Request(request);
     let send = Box::pin(fetch.send());
     let timeout = Box::pin(Delay::from(Duration::from_secs(UPSTREAM_TIMEOUT_SECS)));
-    let outcome = match select(send, timeout).await {
+    match select(send, timeout).await {
         Either::Left((result, _)) => result.map_err(|_| AppError::UpstreamFailed),
         Either::Right(_) => Err(AppError::UpstreamFailed),
-    };
-    outcome
+    }
 }
 
 fn ensure_png_response(response: &Response) -> std::result::Result<(), AppError> {

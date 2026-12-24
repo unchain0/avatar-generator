@@ -1,4 +1,4 @@
-.PHONY: check coverage complexity
+.PHONY: check coverage coverage-all complexity e2e
 
 COMPLEXITY_MAX ?= 10
 
@@ -73,3 +73,12 @@ complexity:
 coverage:
 	cargo llvm-cov --workspace --all-targets --lcov --output-path lcov.info
 	@awk -F'[:,]' '/^SF:/ {file=$$2; next} /^DA:/ {seen++; if ($$3 == 0 && file !~ /src\/main\.rs$$/ && file !~ /\/registry\//) {print file ":" $$2; bad=1}} END {if (seen == 0) {print "no coverage data" > "/dev/stderr"; exit 2} exit bad}' lcov.info
+
+coverage-all: coverage e2e
+
+e2e:
+	cargo build -p avatar-generator
+	cargo leptos build -p avatar-leptos
+	cd e2e && if [ ! -d node_modules ]; then npm ci; fi
+	cd e2e && npm test
+	cd e2e && npm run coverage

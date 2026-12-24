@@ -43,6 +43,9 @@ English (en).
   with `cargo binstall rust-code-analysis-cli`.
 - `cmake` and a C compiler for the `aws-lc-rs` provider used by post-quantum
   TLS; the Docker build installs both in its builder stage.
+- Node.js 18 or newer and Playwright for `make e2e` (`cd e2e && npm ci` and
+  `cd e2e && npx playwright install chromium`, or set
+  `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to a local Chromium binary).
 - Optional: Docker for the container image. Worker deployment tooling is
   listed in `crates/avatar-workers/README.md`.
 
@@ -229,6 +232,8 @@ export DATABASE_URL=postgres://avatar:avatar@localhost:5432/avatar_generator
 make check
 make complexity
 make coverage
+make e2e
+make coverage-all
 cargo audit
 cargo leptos build -p avatar-leptos
 ```
@@ -238,6 +243,13 @@ for both workspace crates. `make coverage` runs `cargo llvm-cov` for the app and
 `avatar-leptos` and fails on any `DA:<line>,0` record outside the process
 entrypoints (`src/main.rs`) and third-party `/registry/` paths, so coverage
 stays at 100% of measured lines. CI enforces the same gate.
+
+`make e2e` builds the app and Leptos hydration bundle, starts the real server
+against PostgreSQL and a mock RoboHash upstream, runs the Playwright browser
+and HTTP API flows, and enforces 100% line coverage for `static/app.js` and
+`static/hydrate.js`. `make coverage-all` runs both the Rust and browser
+coverage gates. The E2E suite requires PostgreSQL, `cargo-leptos`, Node.js 18+
+and a Chromium binary.
 
 `make complexity` runs `rust-code-analysis-cli` over every Rust source file
 under `crates/` and fails when any function exceeds cyclomatic complexity 10

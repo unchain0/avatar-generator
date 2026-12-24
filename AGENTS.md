@@ -30,6 +30,9 @@ workspace and is excluded from the root one.
   cache, JSON error mapping and `utoipa`/`utoipa-axum` OpenAPI generation.
 - `crates/avatar-generator/src/tls.rs` installs the rustls aws-lc-rs provider
   with `X25519MLKEM768` preferred; `LICENSE` is the MITNC-1.0 license.
+- `e2e/` Playwright E2E suite against the real server, PostgreSQL and a mock
+  RoboHash upstream; it also enforces 100% line coverage for `static/app.js`
+  and `static/hydrate.js`. `make e2e` builds the app and Leptos bundle first.
 - `crates/avatar-generator/src/models.rs` pure validation, limits and view
   models.
 - `crates/avatar-generator/src/store.rs` PostgreSQL store through SeaORM;
@@ -49,10 +52,10 @@ workspace and is excluded from the root one.
   divergences. Its checks are separate from this ladder.
 - `static/` shared by the app and the Worker build and served as-is.
 - `Makefile` has `check` (complexity, format, Clippy, tests), `complexity`
-  (cyclomatic limit via `rust-code-analysis-cli`) and `coverage` (100% line
-  gate for both workspace crates). `clippy.toml` sets the Clippy cognitive
-  complexity (20) and function length (100) thresholds; `.githooks/pre-commit`
-  runs `make complexity`.
+  (cyclomatic limit via `rust-code-analysis-cli`), `coverage` (100% Rust line
+  gate), `e2e` (Playwright plus 100% JS line gate) and `coverage-all` (both).
+  `clippy.toml` sets the Clippy cognitive complexity (20) and function length
+  (100) thresholds; `.githooks/pre-commit` runs `make complexity`.
 
 ## Validation ladder
 
@@ -71,7 +74,8 @@ Tests and coverage need PostgreSQL: `docker compose up -d db` and
    (`cargo nextest run --workspace` when installed)
 5. Coverage: `make coverage` runs `cargo llvm-cov` for both crates and fails
    on any `DA:<line>,0` outside `src/main.rs` and `/registry/`. `make check`
-   runs 1 to 4.
+   runs 1 to 4. E2E: `make e2e` requires PostgreSQL, `cargo-leptos`, Node.js
+   18+ and Chromium; `make coverage-all` runs Rust and E2E coverage gates.
 
 Clippy's `all`, `pedantic`, `nursery` and `cargo` groups are denied in
 `Cargo.toml` for both workspaces. Refactor the finding instead of adding an
@@ -123,6 +127,10 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
   before the change.
 - Tests connect to `DATABASE_URL` and create a unique schema per test, so point
   them at a disposable database.
+- E2E tests live in `e2e/tests` and drive the real binary through Playwright;
+  `make e2e` enforces 100% line coverage of `static/app.js` and
+  `static/hydrate.js`. The Cloudflare Worker remains a separate workspace and
+  check ladder.
 - Assert behaviour, not source text.
 
 ## Do not touch without the owner

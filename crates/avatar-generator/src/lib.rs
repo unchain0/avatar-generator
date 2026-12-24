@@ -8,6 +8,7 @@ pub mod proxy;
 pub mod rate;
 pub mod security;
 pub mod store;
+pub mod tls;
 pub mod upstream;
 
 #[cfg(test)]
@@ -60,6 +61,7 @@ pub fn build_state(config: Config, store: Arc<Store>) -> AppState {
 }
 
 fn build_client() -> reqwest::Client {
+    tls::install();
     reqwest::Client::builder()
         .timeout(upstream::UPSTREAM_TIMEOUT)
         .user_agent("avatar-generator/0.1")

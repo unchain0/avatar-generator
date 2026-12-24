@@ -156,6 +156,7 @@ impl Store {
         options: ConnectOptions,
         limits: Limits,
     ) -> Result<Self, DbErr> {
+        crate::tls::install();
         let db = Database::connect(options).await?;
         Migrator::up(&db, None).await?;
         Ok(Self::with_connection(db, limits))

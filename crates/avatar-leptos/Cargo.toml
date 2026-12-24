@@ -5,6 +5,7 @@ edition = "2021"
 rust-version = "1.94"
 description = "Leptos SSR slice for avatar-generator"
 publish = false
+license-file.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]

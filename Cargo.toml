@@ -6,6 +6,9 @@ exclude = ["crates/avatar-workers"]
 default-members = ["crates/avatar-generator"]
 resolver = "2"
 
+[workspace.package]
+license-file = "LICENSE"
+
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }

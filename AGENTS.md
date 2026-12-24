@@ -28,6 +28,8 @@ workspace and is excluded from the root one.
   parse, call a pure function, map the result to a status.
 - `crates/avatar-generator/src/api.rs` public `/api/v1` handlers, parsing,
   cache, JSON error mapping and `utoipa`/`utoipa-axum` OpenAPI generation.
+- `crates/avatar-generator/src/tls.rs` installs the rustls aws-lc-rs provider
+  with `X25519MLKEM768` preferred; `LICENSE` is the MITNC-1.0 license.
 - `crates/avatar-generator/src/models.rs` pure validation, limits and view
   models.
 - `crates/avatar-generator/src/store.rs` PostgreSQL store through SeaORM;

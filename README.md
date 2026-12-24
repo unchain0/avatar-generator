@@ -41,6 +41,8 @@ English (en).
   with the `wasm32-unknown-unknown` target to rebuild the hydration bundle.
 - `rust-code-analysis-cli` for `make complexity` and `make check`; install
   with `cargo binstall rust-code-analysis-cli`.
+- `cmake` and a C compiler for the `aws-lc-rs` provider used by post-quantum
+  TLS; the Docker build installs both in its builder stage.
 - Optional: Docker for the container image. Worker deployment tooling is
   listed in `crates/avatar-workers/README.md`.
 
@@ -164,6 +166,25 @@ compose.yaml               PostgreSQL and the app for local development
 with `worker-build` and deploys with Wrangler. Both deployments use the shared
 `static/` directory; the Worker embeds it at build time. The Worker does not
 use PostgreSQL or SeaORM.
+
+## Post-quantum cryptography
+
+Outbound TLS in the app uses rustls with the aws-lc-rs provider and
+`prefer-post-quantum`, so TLS 1.3 prefers the hybrid `X25519MLKEM768`
+key exchange (ML-KEM-768 plus X25519) for RoboHash upstream requests and
+PostgreSQL TLS connections. Older peers can still negotiate a classical
+fallback.
+
+TLS for the public listener is terminated outside this repository by the
+edge proxy (Caddy/Cloudflare). Enable and verify `X25519MLKEM768` there as
+well; the app's HTTP listener is plain HTTP behind that proxy. There is no
+application-level key exchange or at-rest encryption: PNGs and metadata are
+public, and SHA-256 is used for deterministic seed derivation.
+
+## License
+
+This project is licensed under the MIT + NO CLAUDE License (MITNC-1.0),
+SPDX `LicenseRef-MITNC-1.0`. See [LICENSE](LICENSE).
 
 ## Docker
 

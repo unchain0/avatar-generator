@@ -82,46 +82,56 @@ fn validate_image(bytes: &[u8]) -> Result<(), UpstreamError> {
 /// content type other than `image/png`, an oversized body, or a body without a
 /// PNG signature.
 pub async fn fetch_avatar(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, UpstreamError> {
-    let response = client
+    let response = request_avatar(client, url).await?;
+    ensure_avatar_headers(&response)?;
+    let bytes = read_avatar_body(response).await?;
+    validate_image(&bytes)?;
+    Ok(bytes)
+}
+
+async fn request_avatar(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<reqwest::Response, UpstreamError> {
+    client
         .get(url)
         .timeout(UPSTREAM_TIMEOUT)
         .send()
         .await
-        .map_err(|e| UpstreamError::Request(e.to_string()))?;
+        .map_err(|error| UpstreamError::Request(error.to_string()))
+}
 
+fn ensure_avatar_headers(response: &reqwest::Response) -> Result<(), UpstreamError> {
     if !response.status().is_success() {
         return Err(UpstreamError::Status(response.status().as_u16()));
     }
-    let ct = response
+    let content_type = response
         .headers()
         .get("content-type")
-        .and_then(|v| v.to_str().ok())
+        .and_then(|value| value.to_str().ok())
         .unwrap_or("");
-    if !ct.starts_with("image/png") {
+    if !content_type.starts_with("image/png") {
         return Err(UpstreamError::NotAnImage);
     }
-
     if response
         .content_length()
         .is_some_and(|len| len > MAX_AVATAR_BYTES as u64)
     {
         return Err(UpstreamError::TooLarge);
     }
+    Ok(())
+}
 
+async fn read_avatar_body(response: reqwest::Response) -> Result<Vec<u8>, UpstreamError> {
     let mut bytes = Vec::with_capacity(1024);
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = match chunk {
-            Ok(chunk) => chunk,
-            Err(error) => return Err(UpstreamError::Request(error.to_string())),
-        };
+        let chunk = chunk.map_err(|error| UpstreamError::Request(error.to_string()))?;
         if bytes.len() + chunk.len() > MAX_AVATAR_BYTES {
             return Err(UpstreamError::TooLarge);
         }
         bytes.extend_from_slice(&chunk);
     }
-
-    validate_image(&bytes)?;
     Ok(bytes)
 }
 

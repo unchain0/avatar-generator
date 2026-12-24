@@ -197,8 +197,7 @@ fn parse_size_text(value: &str) -> Result<u32, ApiError> {
     validate_size(width)
 }
 
-fn parse_avatar_query(query: Option<String>) -> Result<ParsedQuery, ApiError> {
-    let raw = query.unwrap_or_default();
+fn query_values(raw: &str) -> (Option<String>, Option<String>, Option<String>) {
     let mut set = None;
     let mut background = None;
     let mut size = None;
@@ -210,13 +209,18 @@ fn parse_avatar_query(query: Option<String>) -> Result<ParsedQuery, ApiError> {
             _ => {}
         }
     }
+    (set, background, size)
+}
+
+fn parse_avatar_query(query: Option<&str>) -> Result<ParsedQuery, ApiError> {
+    let (set, background, size) = query_values(query.unwrap_or_default());
+    let size = size
+        .as_deref()
+        .map_or(Ok(PREVIEW_DEFAULT_SIZE), parse_size_text)?;
     Ok(ParsedQuery {
         set: parse_set(set.as_deref())?,
         background: parse_background(background.as_deref())?,
-        size: match size.as_deref() {
-            Some(value) => parse_size_text(value)?,
-            None => PREVIEW_DEFAULT_SIZE,
-        },
+        size,
     })
 }
 
@@ -410,7 +414,7 @@ pub async fn avatar(
     RawQuery(query): RawQuery,
 ) -> Result<Response, ApiError> {
     let seed = validate_seed(&raw_seed)?;
-    let query = parse_avatar_query(query)?;
+    let query = parse_avatar_query(query.as_deref())?;
     let options = AvatarOptions {
         set: query.set,
         background: query.background,
@@ -459,7 +463,7 @@ pub async fn metadata(
     RawQuery(query): RawQuery,
 ) -> Result<Response, ApiError> {
     let seed = validate_seed(&raw_seed)?;
-    let query = parse_avatar_query(query)?;
+    let query = parse_avatar_query(query.as_deref())?;
     let options = AvatarOptions {
         set: query.set,
         background: query.background,
@@ -532,22 +536,25 @@ struct BatchResponse {
     avatars: Vec<BatchAvatar>,
 }
 
-/// Renders a deterministic batch of avatars derived from one base seed.
-pub(crate) async fn batch(
-    State(state): State<AppState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    payload: Result<Json<BatchRequest>, JsonRejection>,
-) -> Result<Response, ApiError> {
-    let Json(request) =
-        payload.map_err(|rejection| ApiError::invalid("invalid_body", rejection.body_text()))?;
-    let count = request.count.unwrap_or(1);
-    if !(MIN_COUNT..=MAX_COUNT).contains(&count) {
-        return Err(ApiError::invalid(
+struct BatchPlan {
+    base_seed: String,
+    count: u32,
+    options: AvatarOptions,
+}
+
+fn parse_batch_count(count: Option<u32>) -> Result<u32, ApiError> {
+    let count = count.unwrap_or(1);
+    if (MIN_COUNT..=MAX_COUNT).contains(&count) {
+        Ok(count)
+    } else {
+        Err(ApiError::invalid(
             "invalid_count",
             format!("count must be between {MIN_COUNT} and {MAX_COUNT}"),
-        ));
+        ))
     }
+}
+
+fn parse_batch_options(request: &BatchRequest) -> Result<AvatarOptions, ApiError> {
     let set = parse_set(request.set.as_deref())?;
     let background = parse_background(request.background.as_deref())?;
     let size = match request.size.as_ref() {
@@ -555,19 +562,55 @@ pub(crate) async fn batch(
         Some(SizeInput::Text(text)) => parse_size_text(text)?,
         None => PREVIEW_DEFAULT_SIZE,
     };
-    let base_seed = validate_batch_seed(request.seed.as_deref())?;
-    let options = AvatarOptions {
+    Ok(AvatarOptions {
         set,
         background,
         size,
-    };
-    check_rate(&state, &headers, peer, count)?;
+    })
+}
 
-    let seeds: Vec<(u32, String)> = (0..count)
-        .map(|index| (index, derive_seed(&base_seed, index)))
+fn parse_batch_request(
+    payload: Result<Json<BatchRequest>, JsonRejection>,
+) -> Result<BatchPlan, ApiError> {
+    let Json(request) =
+        payload.map_err(|rejection| ApiError::invalid("invalid_body", rejection.body_text()))?;
+    let count = parse_batch_count(request.count)?;
+    let options = parse_batch_options(&request)?;
+    let base_seed = validate_batch_seed(request.seed.as_deref())?;
+    Ok(BatchPlan {
+        base_seed,
+        count,
+        options,
+    })
+}
+
+fn batch_avatar(
+    index: u32,
+    seed: String,
+    cached: CachedAvatar,
+    options: AvatarOptions,
+) -> BatchAvatar {
+    let url = avatar_path(&seed, options);
+    let metadata_url = metadata_path(&seed, options);
+    BatchAvatar {
+        index,
+        seed,
+        url,
+        metadata_url,
+        sha256: cached.sha256,
+        etag: cached.etag,
+        bytes: cached.bytes.len(),
+        width: options.size,
+        height: options.size,
+    }
+}
+
+async fn render_batch(state: &AppState, plan: &BatchPlan) -> Result<Vec<BatchAvatar>, ApiError> {
+    let seeds: Vec<(u32, String)> = (0..plan.count)
+        .map(|index| (index, derive_seed(&plan.base_seed, index)))
         .collect();
     let rendered = futures_util::future::join_all(seeds.iter().map(|(index, seed)| async {
-        render_api_avatar(&state, seed, options)
+        render_api_avatar(state, seed, plan.options)
             .await
             .map(|cached| (*index, seed.clone(), cached))
     }))
@@ -575,26 +618,28 @@ pub(crate) async fn batch(
     let mut avatars = Vec::with_capacity(rendered.len());
     for item in rendered {
         let (index, seed, cached) = item?;
-        let url = avatar_path(&seed, options);
-        let metadata_url = metadata_path(&seed, options);
-        avatars.push(BatchAvatar {
-            index,
-            seed,
-            url,
-            metadata_url,
-            sha256: cached.sha256,
-            etag: cached.etag,
-            bytes: cached.bytes.len(),
-            width: size,
-            height: size,
-        });
+        avatars.push(batch_avatar(index, seed, cached, plan.options));
     }
+    Ok(avatars)
+}
+
+/// Renders a deterministic batch of avatars derived from one base seed.
+pub(crate) async fn batch(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    payload: Result<Json<BatchRequest>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let plan = parse_batch_request(payload)?;
+    check_rate(&state, &headers, peer, plan.count)?;
+    let avatars = render_batch(&state, &plan).await?;
+    let count = avatars.len();
     Ok(Json(BatchResponse {
-        base_seed,
-        count: avatars.len(),
-        set: set.as_str(),
-        background: background.as_str(),
-        size,
+        base_seed: plan.base_seed,
+        count,
+        set: plan.options.set.as_str(),
+        background: plan.options.background.as_str(),
+        size: plan.options.size,
         avatars,
     })
     .into_response())
@@ -759,41 +804,47 @@ mod tests {
     }
 
     #[test]
-    fn parsers_cover_aliases_defaults_and_rejections() {
+    fn parsers_default_to_expected_values() {
         let defaults = parse_avatar_query(None).expect("defaults");
         assert_eq!(defaults.set, RoboSet::Set1);
         assert_eq!(defaults.background, Background::None);
         assert_eq!(defaults.size, PREVIEW_DEFAULT_SIZE);
 
-        let query = parse_avatar_query(Some("set=2&bgset=bg1&size=120x120&ignored=1".to_string()))
-            .expect("query");
+        let query =
+            parse_avatar_query(Some("set=2&bgset=bg1&size=120x120&ignored=1")).expect("query");
         assert_eq!(query.set, RoboSet::Set2);
         assert_eq!(query.background, Background::Bg1);
         assert_eq!(query.size, 120);
+    }
 
+    #[test]
+    fn parsers_accept_valid_values_and_bounds() {
         assert_eq!(parse_set(Some(" 5 ")).unwrap(), RoboSet::Set5);
         assert_eq!(parse_background(Some(" bg2 ")).unwrap(), Background::Bg2);
         assert_eq!(parse_background(Some("")).unwrap(), Background::None);
-        assert!(parse_set(Some("set9")).is_err());
-        assert!(parse_background(Some("rainbow")).is_err());
-        assert!(parse_avatar_query(Some("set=set9".to_string())).is_err());
-        assert!(parse_avatar_query(Some("bg=rainbow".to_string())).is_err());
-        assert!(parse_avatar_query(Some("size=abc".to_string())).is_err());
-
         for valid in ["300", " 120x120 ", "120X120", "16", "1024"] {
             assert!(parse_size_text(valid).is_ok(), "{valid}");
         }
-        for invalid in ["", "abc", "15", "2048", "100x200", "100x", "x100"] {
-            assert!(parse_size_text(invalid).is_err(), "{invalid}");
-        }
         assert_eq!(validate_size(16).unwrap(), 16);
-        assert!(validate_size(15).is_err());
         assert_eq!(validate_seed("  hello  ").unwrap(), "hello");
-        assert!(validate_seed("   ").is_err());
-        assert!(validate_seed(&"x".repeat(MAX_SEED_LEN + 1)).is_err());
         assert_eq!(validate_batch_seed(Some("  base  ")).unwrap(), "base");
         assert_ne!(validate_batch_seed(None).unwrap(), "");
         assert_ne!(validate_batch_seed(Some("   ")).unwrap(), "");
+    }
+
+    #[test]
+    fn parsers_reject_invalid_values() {
+        assert!(parse_set(Some("set9")).is_err());
+        assert!(parse_background(Some("rainbow")).is_err());
+        assert!(parse_avatar_query(Some("set=set9")).is_err());
+        assert!(parse_avatar_query(Some("bg=rainbow")).is_err());
+        assert!(parse_avatar_query(Some("size=abc")).is_err());
+        for invalid in ["", "abc", "15", "2048", "100x200", "100x", "x100"] {
+            assert!(parse_size_text(invalid).is_err(), "{invalid}");
+        }
+        assert!(validate_size(15).is_err());
+        assert!(validate_seed("   ").is_err());
+        assert!(validate_seed(&"x".repeat(MAX_SEED_LEN + 1)).is_err());
         assert!(validate_batch_seed(Some(&"x".repeat(MAX_SEED_LEN + 1))).is_err());
     }
 

@@ -6,7 +6,8 @@ use crate::models::{AvatarOptions, AvatarRecord, Background, RoboSet};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
-    DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set, Statement, TransactionTrait,
+    DatabaseTransaction, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, Set,
+    Statement, TransactionTrait,
 };
 use sea_orm_migration::MigratorTrait;
 use std::collections::HashMap;
@@ -191,11 +192,23 @@ impl Store {
         txn.execute_unprepared("SELECT pg_advisory_xact_lock(4242)")
             .await
             .map_err(db_error)?;
+        self.check_session_cap(&txn, &record.session_id, now)
+            .await?;
+        self.check_global_quota(&txn, bytes, now).await?;
+        insert_both(&txn, id, &record, bytes).await?;
+        txn.commit().await.map_err(db_error)
+    }
 
+    async fn check_session_cap(
+        &self,
+        txn: &DatabaseTransaction,
+        session_id: &str,
+        now: DateTime<Utc>,
+    ) -> io::Result<()> {
         let session_count = avatar::Entity::find()
-            .filter(avatar::Column::SessionId.eq(record.session_id.as_str()))
+            .filter(avatar::Column::SessionId.eq(session_id))
             .filter(avatar::Column::ExpiresAt.gt(now))
-            .count(&txn)
+            .count(txn)
             .await
             .map_err(db_error)?;
         if usize::try_from(session_count).unwrap_or(usize::MAX)
@@ -203,8 +216,16 @@ impl Store {
         {
             return Err(io::Error::other("session avatar cap exceeded"));
         }
+        Ok(())
+    }
 
-        let (live_avatars, live_bytes) = live_totals(&txn, now).await?;
+    async fn check_global_quota(
+        &self,
+        txn: &DatabaseTransaction,
+        bytes: &[u8],
+        now: DateTime<Utc>,
+    ) -> io::Result<()> {
+        let (live_avatars, live_bytes) = live_totals(txn, now).await?;
         let max_avatars = u64::try_from(self.limits.avatars).unwrap_or(u64::MAX);
         if live_avatars.saturating_add(1) > max_avatars {
             return Err(storage_full("avatar count quota reached"));
@@ -213,9 +234,7 @@ impl Store {
         if live_bytes.saturating_add(new_bytes) > self.limits.bytes {
             return Err(storage_full("avatar byte quota reached"));
         }
-
-        insert_both(&txn, id, &record, bytes).await?;
-        txn.commit().await.map_err(db_error)
+        Ok(())
     }
 
     /// Refuse a batch before its render when the global avatar ceiling is

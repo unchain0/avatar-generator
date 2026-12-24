@@ -32,23 +32,11 @@ impl Cidr {
     /// Returns [`CidrError::Invalid`] when the address or prefix is malformed
     /// or the prefix exceeds the address width.
     pub fn parse(value: &str) -> Result<Self, CidrError> {
-        let invalid = || CidrError::Invalid {
-            value: value.trim().to_string(),
-        };
         let text = value.trim();
-        let (address, prefix) = match text.split_once('/') {
-            Some((address, prefix)) => (address.trim(), Some(prefix.trim())),
-            None => (text, None),
-        };
-        let base = IpAddr::from_str(address).map_err(|_| invalid())?;
-        let width = if base.is_ipv4() { 32 } else { 128 };
-        let prefix = match prefix {
-            Some(prefix) => prefix.parse::<u8>().map_err(|_| invalid())?,
-            None => width,
-        };
-        if prefix > width {
-            return Err(invalid());
-        }
+        let (address, prefix) = split_cidr(text);
+        let base = IpAddr::from_str(address).map_err(|_| invalid_cidr(text))?;
+        let width = prefix_width(&base);
+        let prefix = prefix.map_or(Ok(width), |prefix| parse_prefix(prefix, width, text))?;
         Ok(Self { base, prefix })
     }
 
@@ -66,6 +54,35 @@ impl Cidr {
             _ => false,
         }
     }
+}
+
+fn invalid_cidr(value: &str) -> CidrError {
+    CidrError::Invalid {
+        value: value.trim().to_string(),
+    }
+}
+
+fn split_cidr(text: &str) -> (&str, Option<&str>) {
+    match text.split_once('/') {
+        Some((address, prefix)) => (address.trim(), Some(prefix.trim())),
+        None => (text, None),
+    }
+}
+
+const fn prefix_width(base: &IpAddr) -> u8 {
+    if base.is_ipv4() {
+        32
+    } else {
+        128
+    }
+}
+
+fn parse_prefix(prefix: &str, width: u8, value: &str) -> Result<u8, CidrError> {
+    let prefix = prefix.parse::<u8>().map_err(|_| invalid_cidr(value))?;
+    if prefix > width {
+        return Err(invalid_cidr(value));
+    }
+    Ok(prefix)
 }
 
 fn mask32(prefix: u8) -> u32 {

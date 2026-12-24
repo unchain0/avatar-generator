@@ -158,6 +158,77 @@ fn body_message(name: &str) -> String {
         .unwrap_or_default()
 }
 
+#[cfg(feature = "hydrate")]
+fn form_elements() -> Option<(web_sys::Element, web_sys::HtmlFormElement)> {
+    use wasm_bindgen::JsCast;
+
+    let document = leptos::prelude::document();
+    let form = document.get_element_by_id("generateForm")?;
+    let form_element = form.clone().dyn_into::<web_sys::HtmlFormElement>().ok()?;
+    Some((form, form_element))
+}
+
+#[cfg(feature = "hydrate")]
+fn form_request(element: &web_sys::Element) -> GenerateRequest {
+    let seed = field_value(element, "seed");
+    let seed = seed.trim();
+    GenerateRequest {
+        count: field_value(element, "count").parse::<u32>().unwrap_or(0),
+        seed: (!seed.is_empty()).then(|| seed.to_owned()),
+        set: field_value(element, "set"),
+        background: field_value(element, "background"),
+        size: field_value(element, "size").parse::<u32>().unwrap_or(0),
+        ttl_days: field_value(element, "ttl_days").parse::<u32>().ok(),
+    }
+}
+
+#[cfg(feature = "hydrate")]
+fn set_generate_button(document: &web_sys::Document, busy: bool) {
+    use wasm_bindgen::JsCast;
+
+    let Some(button) = document.get_element_by_id("generateBtn") else {
+        return;
+    };
+    let Ok(button) = button.dyn_into::<web_sys::HtmlElement>() else {
+        return;
+    };
+    if busy {
+        let _ = button.set_attribute("disabled", "true");
+        let _ = button.set_attribute("aria-busy", "true");
+    } else {
+        let _ = button.remove_attribute("disabled");
+        let _ = button.remove_attribute("aria-busy");
+    }
+}
+
+#[cfg(feature = "hydrate")]
+fn reload_window() {
+    if let Some(window) = web_sys::window() {
+        let _ = window.location().reload();
+    }
+}
+
+#[cfg(feature = "hydrate")]
+fn report_generate_failure(document: &web_sys::Document, failure: GenerateFailure) {
+    let message = if failure.message.trim().is_empty() {
+        body_message("data-msg-error")
+    } else {
+        failure.message
+    };
+    set_status(&message);
+    set_generate_button(document, false);
+}
+
+#[cfg(feature = "hydrate")]
+fn submit_generate(document: web_sys::Document, request: GenerateRequest) {
+    leptos::task::spawn_local(async move {
+        match generate_avatar(request).await {
+            Ok(_) => reload_window(),
+            Err(failure) => report_generate_failure(&document, failure),
+        }
+    });
+}
+
 /// Binds the form submit to the generated server function.
 ///
 /// The JSON endpoint stays for the rest of the page; this path exists only
@@ -168,10 +239,7 @@ fn bind_generate_submit() {
     use wasm_bindgen::{closure::Closure, JsCast};
 
     let document = leptos::prelude::document();
-    let Some(form) = document.get_element_by_id("generateForm") else {
-        return;
-    };
-    let Some(form_element) = form.clone().dyn_into::<web_sys::HtmlFormElement>().ok() else {
+    let Some((form, form_element)) = form_elements() else {
         return;
     };
     // Marker the JSON handler reads: only the wasm bundle that actually bound
@@ -182,49 +250,10 @@ fn bind_generate_submit() {
             event.prevent_default();
             event.stop_immediate_propagation();
             let element: web_sys::Element = form_element.clone().into();
-            let count = field_value(&element, "count").parse::<u32>().unwrap_or(0);
-            let size = field_value(&element, "size").parse::<u32>().unwrap_or(0);
-            let seed = field_value(&element, "seed");
-            let seed = seed.trim();
-            let request = GenerateRequest {
-                count,
-                seed: (!seed.is_empty()).then(|| seed.to_owned()),
-                set: field_value(&element, "set"),
-                background: field_value(&element, "background"),
-                size,
-                ttl_days: field_value(&element, "ttl_days").parse::<u32>().ok(),
-            };
-            if let Some(button) = document.get_element_by_id("generateBtn") {
-                if let Ok(button) = button.dyn_into::<web_sys::HtmlElement>() {
-                    let _ = button.set_attribute("disabled", "true");
-                    let _ = button.set_attribute("aria-busy", "true");
-                }
-            }
+            let request = form_request(&element);
+            set_generate_button(&document, true);
             set_status(&body_message("data-msg-generating"));
-            let document = document.clone();
-            leptos::task::spawn_local(async move {
-                match generate_avatar(request).await {
-                    Ok(_) => {
-                        if let Some(window) = web_sys::window() {
-                            let _ = window.location().reload();
-                        }
-                    }
-                    Err(failure) => {
-                        let message = if failure.message.trim().is_empty() {
-                            body_message("data-msg-error")
-                        } else {
-                            failure.message
-                        };
-                        set_status(&message);
-                        if let Some(button) = document.get_element_by_id("generateBtn") {
-                            if let Ok(button) = button.dyn_into::<web_sys::HtmlElement>() {
-                                let _ = button.remove_attribute("disabled");
-                                let _ = button.remove_attribute("aria-busy");
-                            }
-                        }
-                    }
-                }
-            });
+            submit_generate(document.clone(), request);
         });
     let _ = form.add_event_listener_with_callback("submit", handler.as_ref().unchecked_ref());
     handler.forget();

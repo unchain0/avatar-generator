@@ -135,33 +135,14 @@ impl Site {
         let bucket = self.bucket()?;
         let prefix = session_prefix(session);
         let mut records = Vec::new();
-        let mut cursor: Option<String> = None;
+        let mut cursor = None;
         loop {
-            let mut list = bucket
-                .list()
-                .prefix(prefix.clone())
-                .include(vec![worker::Include::CustomMetadata]);
-            if let Some(cursor) = &cursor {
-                list = list.cursor(cursor.clone());
-            }
-            let listed = list.execute().await.map_err(|error| {
-                console_error!("session listing failed for {prefix}: {error}");
-                AppError::StorageUnavailable
-            })?;
-            for object in listed.objects() {
-                if let Ok(metadata) = object.custom_metadata() {
-                    if let Some(record) = AvatarRecord::from_metadata(&metadata) {
-                        records.push(record);
-                    }
-                }
-            }
-            if !listed.truncated() {
+            let (page, next) = session_page(&bucket, &prefix, cursor).await?;
+            records.extend(page);
+            let Some(next) = next else {
                 break;
-            }
-            cursor = listed.cursor();
-            if cursor.is_none() {
-                break;
-            }
+            };
+            cursor = Some(next);
         }
         Ok(SessionIndex::from_records(records, Utc::now()))
     }
@@ -178,35 +159,13 @@ impl Site {
 
     async fn fetch_png_url(&self, url: &str) -> std::result::Result<Vec<u8>, AppError> {
         let request = Request::new(url, Method::Get).map_err(|_| AppError::UpstreamFailed)?;
-        // The Axum deployment gives the upstream ten seconds; a Worker
-        // invocation has no default fetch timeout, so race it here.
-        let fetch = Fetch::Request(request);
-        let send = Box::pin(fetch.send());
-        let timeout = Box::pin(Delay::from(Duration::from_secs(UPSTREAM_TIMEOUT_SECS)));
-        let mut response = match select(send, timeout).await {
-            Either::Left((result, _)) => result.map_err(|_| AppError::UpstreamFailed)?,
-            Either::Right(_) => return Err(AppError::UpstreamFailed),
-        };
-        if response.status_code() != 200 {
-            return Err(AppError::UpstreamFailed);
-        }
-        let content_type = response
-            .headers()
-            .get("content-type")
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        if !content_type.starts_with("image/png") {
-            return Err(AppError::UpstreamFailed);
-        }
+        let mut response = fetch_with_timeout(request).await?;
+        ensure_png_response(&response)?;
         let bytes = response
             .bytes()
             .await
             .map_err(|_| AppError::UpstreamFailed)?;
-        if bytes.len() > MAX_AVATAR_BYTES || !is_png(&bytes) {
-            return Err(AppError::UpstreamFailed);
-        }
-        Ok(bytes)
+        validated_png(bytes)
     }
 
     async fn allow(&self, binding: &str, key: &str) -> std::result::Result<bool, AppError> {
@@ -343,6 +302,211 @@ async fn index(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     }
 }
 
+async fn fetch_with_timeout(request: Request) -> std::result::Result<Response, AppError> {
+    // The Axum deployment gives the upstream ten seconds; a Worker
+    // invocation has no default fetch timeout, so race it here.
+    let fetch = Fetch::Request(request);
+    let send = Box::pin(fetch.send());
+    let timeout = Box::pin(Delay::from(Duration::from_secs(UPSTREAM_TIMEOUT_SECS)));
+    let outcome = match select(send, timeout).await {
+        Either::Left((result, _)) => result.map_err(|_| AppError::UpstreamFailed),
+        Either::Right(_) => Err(AppError::UpstreamFailed),
+    };
+    outcome
+}
+
+fn ensure_png_response(response: &Response) -> std::result::Result<(), AppError> {
+    if response.status_code() != 200 {
+        return Err(AppError::UpstreamFailed);
+    }
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    if !content_type.starts_with("image/png") {
+        return Err(AppError::UpstreamFailed);
+    }
+    Ok(())
+}
+
+fn validated_png(bytes: Vec<u8>) -> std::result::Result<Vec<u8>, AppError> {
+    if bytes.len() > MAX_AVATAR_BYTES || !is_png(&bytes) {
+        return Err(AppError::UpstreamFailed);
+    }
+    Ok(bytes)
+}
+
+async fn session_page(
+    bucket: &Bucket,
+    prefix: &str,
+    cursor: Option<String>,
+) -> std::result::Result<(Vec<AvatarRecord>, Option<String>), AppError> {
+    let mut list = bucket
+        .list()
+        .prefix(prefix.to_owned())
+        .include(vec![worker::Include::CustomMetadata]);
+    if let Some(cursor) = cursor {
+        list = list.cursor(cursor);
+    }
+    let listed = list.execute().await.map_err(|error| {
+        console_error!("session listing failed for {prefix}: {error}");
+        AppError::StorageUnavailable
+    })?;
+    let records = listed
+        .objects()
+        .iter()
+        .filter_map(record_from_object)
+        .collect();
+    let next = if listed.truncated() {
+        listed.cursor()
+    } else {
+        None
+    };
+    Ok((records, next))
+}
+
+fn record_from_object(object: &Object) -> Option<AvatarRecord> {
+    let metadata = object.custom_metadata().ok()?;
+    AvatarRecord::from_metadata(&metadata)
+}
+
+async fn admit_generate(
+    site: &Site,
+    ip: &str,
+    session: &str,
+    count: u32,
+) -> std::result::Result<(), AppError> {
+    if !site.allow("RATE_LIMITER", ip).await? {
+        return Err(AppError::RateLimited);
+    }
+    let mut budget = SubrequestBudget::new(site.max_subrequests());
+    budget.admit_batch(count)?;
+    let index = site.session_index(session).await?;
+    index.admit(count)
+}
+
+async fn generate_avatar_at(
+    site: &Site,
+    base_seed: &str,
+    options: AvatarOptions,
+    position: u32,
+) -> (u32, String, std::result::Result<Vec<u8>, AppError>) {
+    let seed = derive_seed(base_seed, position);
+    let result = site.fetch_png(&seed, &options).await;
+    (position, seed, result)
+}
+
+enum StoredAvatar {
+    Stored(u32, AvatarRecord),
+    StorageFailed,
+}
+
+async fn store_avatar(
+    site: &Site,
+    session: &str,
+    position: u32,
+    seed: String,
+    options: AvatarOptions,
+    ttl_days: i64,
+    bytes: Vec<u8>,
+) -> StoredAvatar {
+    let mut record = AvatarRecord::new(
+        seed,
+        options,
+        session.to_owned(),
+        ttl_days,
+        bytes.len() as u64,
+    );
+    record.bytes = bytes.len() as u64;
+    let key = avatar_key(session, &record.id);
+    let Some(metadata) = record.metadata() else {
+        console_error!("avatar {position} record could not be serialised");
+        return StoredAvatar::StorageFailed;
+    };
+    match site.put_object(&key, bytes, metadata).await {
+        Ok(()) => StoredAvatar::Stored(position, record),
+        Err(error) => {
+            console_warn!("avatar {position} could not be stored: {error}");
+            StoredAvatar::StorageFailed
+        }
+    }
+}
+
+struct WaveContext<'a> {
+    site: &'a Site,
+    session: &'a str,
+    base_seed: &'a str,
+    options: AvatarOptions,
+    ttl_days: i64,
+}
+
+async fn run_wave(
+    context: &WaveContext<'_>,
+    wave: &[u32],
+    generated: &mut Vec<(u32, AvatarRecord)>,
+    storage_failed: &mut bool,
+) {
+    let futures = wave.iter().map(|position| {
+        generate_avatar_at(context.site, context.base_seed, context.options, *position)
+    });
+    for (position, seed, result) in join_all(futures).await {
+        let bytes = match result {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                console_warn!("avatar {position} failed: {error}");
+                continue;
+            }
+        };
+        match store_avatar(
+            context.site,
+            context.session,
+            position,
+            seed,
+            context.options,
+            context.ttl_days,
+            bytes,
+        )
+        .await
+        {
+            StoredAvatar::Stored(position, record) => generated.push((position, record)),
+            StoredAvatar::StorageFailed => *storage_failed = true,
+        }
+    }
+}
+
+async fn collect_generated(
+    site: &Site,
+    session: &str,
+    base_seed: &str,
+    options: AvatarOptions,
+    ttl_days: i64,
+    count: u32,
+) -> std::result::Result<Vec<AvatarRecord>, AppError> {
+    let mut generated = Vec::new();
+    let mut storage_failed = false;
+    let context = WaveContext {
+        site,
+        session,
+        base_seed,
+        options,
+        ttl_days,
+    };
+    for wave in waves(count, site.concurrency()) {
+        run_wave(&context, &wave, &mut generated, &mut storage_failed).await;
+    }
+    if generated.is_empty() {
+        if storage_failed {
+            console_error!("no avatar could be stored for session {session}");
+            return Err(AppError::StorageUnavailable);
+        }
+        return Err(AppError::UpstreamFailed);
+    }
+    generated.sort_by_key(|(position, _)| *position);
+    Ok(generated.into_iter().map(|(_, record)| record).collect())
+}
+
 async fn generate(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let site = Site::from_env(&ctx.env);
     let headers = req.headers().clone();
@@ -351,90 +515,29 @@ async fn generate(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let Ok(payload) = req.json::<GenerateRequest>().await else {
         return failure(&AppError::InvalidBody);
     };
-
     let validated = match validate_generate_request(&payload, site.default_ttl()) {
         Ok(validated) => validated,
         Err(error) => return failure(&AppError::Validation(error.to_string())),
     };
-
-    match site.allow("RATE_LIMITER", &ip).await {
-        Ok(true) => {}
-        Ok(false) => return failure(&AppError::RateLimited),
-        Err(error) => return failure(&error),
-    }
-
-    let mut budget = SubrequestBudget::new(site.max_subrequests());
-    if let Err(error) = budget.admit_batch(validated.count) {
+    if let Err(error) = admit_generate(&site, &ip, &session, validated.count).await {
         return failure(&error);
     }
-
-    let index = match site.session_index(&session).await {
-        Ok(index) => index,
-        Err(error) => return failure(&error),
-    };
-    if let Err(error) = index.admit(validated.count) {
-        return failure(&error);
-    }
-
     let base_seed = validated.seed.clone().unwrap_or_else(random_base_seed);
     let options = validated.options;
-    let mut generated: Vec<(u32, AvatarRecord)> = Vec::new();
-    let mut storage_failed = false;
-
-    for wave in waves(validated.count, site.concurrency()) {
-        let mut futures = Vec::with_capacity(wave.len());
-        for position in &wave {
-            let seed = derive_seed(&base_seed, *position);
-            let site_ref = &site;
-            futures.push(async move {
-                let result = site_ref.fetch_png(&seed, &options).await;
-                (*position, seed, result)
-            });
-        }
-
-        for (position, seed, result) in join_all(futures).await {
-            let bytes = match result {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    console_warn!("avatar {position} failed: {error}");
-                    continue;
-                }
-            };
-            let mut record = AvatarRecord::new(
-                seed,
-                options,
-                session.clone(),
-                validated.ttl_days,
-                bytes.len() as u64,
-            );
-            record.bytes = bytes.len() as u64;
-            let key = avatar_key(&session, &record.id);
-            let Some(metadata) = record.metadata() else {
-                storage_failed = true;
-                console_error!("avatar {position} record could not be serialised");
-                continue;
-            };
-            match site.put_object(&key, bytes, metadata).await {
-                Ok(()) => generated.push((position, record)),
-                Err(error) => {
-                    storage_failed = true;
-                    console_warn!("avatar {position} could not be stored: {error}");
-                }
-            }
-        }
-    }
-
-    if generated.is_empty() {
-        if storage_failed {
-            console_error!("no avatar could be stored for session {session}");
-            return failure(&AppError::StorageUnavailable);
-        }
-        return failure(&AppError::UpstreamFailed);
-    }
-
-    generated.sort_by_key(|(position, _)| *position);
-    let avatars: Vec<AvatarView> = generated.iter().map(|(_, record)| record.view()).collect();
-
+    let records = match collect_generated(
+        &site,
+        &session,
+        &base_seed,
+        options,
+        validated.ttl_days,
+        validated.count,
+    )
+    .await
+    {
+        Ok(records) => records,
+        Err(error) => return failure(&error),
+    };
+    let avatars: Vec<AvatarView> = records.iter().map(AvatarRecord::view).collect();
     let mut response = Response::from_json(&GenerateResponse {
         count: avatars.len(),
         avatars,
@@ -452,70 +555,77 @@ struct PreviewQuery {
     size: Option<u32>,
 }
 
-async fn preview(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let site = Site::from_env(&ctx.env);
-    let Ok(query) = req.query::<PreviewQuery>() else {
-        return failure(&AppError::Validation("invalid preview query".into()));
-    };
-    let set = match RoboSet::parse(&query.set) {
-        Ok(set) => set,
-        Err(error) => {
-            return failure(&AppError::Validation(
-                PreviewQueryError::from(error).to_string(),
-            ))
-        }
-    };
-    let background = match Background::parse(query.background.as_deref().unwrap_or("none")) {
-        Ok(background) => background,
-        Err(error) => {
-            return failure(&AppError::Validation(
-                PreviewQueryError::from(error).to_string(),
-            ))
-        }
-    };
-    let preview_size = match validate_preview_size(query.size.unwrap_or(PREVIEW_DEFAULT_SIZE)) {
-        Ok(validated_size) => validated_size,
-        Err(error) => return failure(&AppError::Validation(error.to_string())),
-    };
+fn parse_preview_query(
+    query: &PreviewQuery,
+) -> std::result::Result<(RoboSet, Background, u32), AppError> {
+    let set = RoboSet::parse(&query.set)
+        .map_err(|error| AppError::Validation(PreviewQueryError::from(error).to_string()))?;
+    let background = Background::parse(query.background.as_deref().unwrap_or("none"))
+        .map_err(|error| AppError::Validation(PreviewQueryError::from(error).to_string()))?;
+    let size = validate_preview_size(query.size.unwrap_or(PREVIEW_DEFAULT_SIZE))
+        .map_err(|error| AppError::Validation(error.to_string()))?;
+    Ok((set, background, size))
+}
 
-    let ip = client_ip(req.headers());
-    match site.allow("PREVIEW_RATE_LIMITER", &ip).await {
-        Ok(true) => {}
-        Ok(false) => return failure(&AppError::RateLimited),
-        Err(error) => return failure(&error),
+async fn cached_preview(
+    site: &Site,
+    budget: &mut SubrequestBudget,
+    key: &str,
+) -> std::result::Result<Option<Vec<u8>>, AppError> {
+    budget.charge(1)?;
+    site.get_object(key).await
+}
+
+async fn fetch_preview(
+    site: &Site,
+    budget: &mut SubrequestBudget,
+    key: &str,
+    options: AvatarOptions,
+) -> std::result::Result<Vec<u8>, AppError> {
+    budget.charge(2)?;
+    let bytes = site.fetch_png(PREVIEW_SEED, &options).await?;
+    if let Err(error) = site
+        .put_object(key, bytes.clone(), std::collections::HashMap::new())
+        .await
+    {
+        // A cache write failure must not hide a render that succeeded.
+        console_warn!("preview cache write failed: {error}");
     }
+    Ok(bytes)
+}
 
+async fn preview_bytes(
+    site: &Site,
+    ip: &str,
+    query: &PreviewQuery,
+) -> std::result::Result<Vec<u8>, AppError> {
+    let (set, background, preview_size) = parse_preview_query(query)?;
+    if !site.allow("PREVIEW_RATE_LIMITER", ip).await? {
+        return Err(AppError::RateLimited);
+    }
     let key = preview_key(set, background, preview_size);
     let mut budget = SubrequestBudget::new(site.max_subrequests());
-    if let Err(error) = budget.charge(1) {
-        return failure(&error);
-    }
-    match site.get_object(&key).await {
-        Ok(Some(bytes)) => return png(bytes, Some(PREVIEW_CACHE_CONTROL)),
-        Ok(None) => {}
-        Err(error) => return failure(&error),
-    }
-
-    if let Err(error) = budget.charge(2) {
-        return failure(&error);
+    if let Some(bytes) = cached_preview(site, &mut budget, &key).await? {
+        return Ok(bytes);
     }
     let options = AvatarOptions {
         set,
         background,
         size: preview_size,
     };
-    let bytes = match site.fetch_png(PREVIEW_SEED, &options).await {
-        Ok(bytes) => bytes,
-        Err(error) => return failure(&error),
+    fetch_preview(site, &mut budget, &key, options).await
+}
+
+async fn preview(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    let site = Site::from_env(&ctx.env);
+    let Ok(query) = req.query::<PreviewQuery>() else {
+        return failure(&AppError::Validation("invalid preview query".into()));
     };
-    if let Err(error) = site
-        .put_object(&key, bytes.clone(), std::collections::HashMap::new())
-        .await
-    {
-        // A cache write failure must not hide a render that succeeded.
-        console_warn!("preview cache write failed: {error}");
+    let ip = client_ip(req.headers());
+    match preview_bytes(&site, &ip, &query).await {
+        Ok(bytes) => png(bytes, Some(PREVIEW_CACHE_CONTROL)),
+        Err(error) => failure(&error),
     }
-    png(bytes, Some(PREVIEW_CACHE_CONTROL))
 }
 
 fn png(bytes: Vec<u8>, cache_control: Option<&str>) -> Result<Response> {
@@ -594,48 +704,66 @@ async fn clear_all(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Response::from_json(&json!({"success": true, "removed": removed}))
 }
 
-async fn download_all(req: Request, ctx: RouteContext<()>) -> Result<Response> {
-    let site = Site::from_env(&ctx.env);
-    let session = session_id(&req);
-    let ip = client_ip(req.headers());
-    let index = match site.session_index(&session).await {
-        Ok(index) => index,
-        Err(error) => return failure(&error),
-    };
+async fn archive_records(
+    site: &Site,
+    session: &str,
+) -> std::result::Result<Vec<AvatarRecord>, AppError> {
+    let index = site.session_index(session).await?;
     let live = index.live(Utc::now());
     if live.is_empty() {
-        return failure(&AppError::ArchiveEmpty);
+        return Err(AppError::ArchiveEmpty);
     }
+    Ok(live)
+}
 
-    match site.allow("ARCHIVE_RATE_LIMITER", &ip).await {
-        Ok(true) => {}
-        Ok(false) => return failure(&AppError::ArchiveRateLimited),
-        Err(error) => return failure(&error),
+async fn admit_archive(
+    site: &Site,
+    ip: &str,
+    live: &[AvatarRecord],
+) -> std::result::Result<(), AppError> {
+    if !site.allow("ARCHIVE_RATE_LIMITER", ip).await? {
+        return Err(AppError::ArchiveRateLimited);
     }
-
-    if let Err(error) = archive_admission(live.len(), site.max_subrequests()) {
-        return failure(&error);
-    }
-
+    archive_admission(live.len(), site.max_subrequests())?;
     let total: u64 = live.iter().map(|record| record.bytes).sum();
     if total > MAX_ARCHIVE_BYTES {
-        return failure(&AppError::ArchiveTooLarge);
+        return Err(AppError::ArchiveTooLarge);
     }
+    Ok(())
+}
 
-    let mut budget = SubrequestBudget::new(site.max_subrequests());
-    if let Err(error) = budget.charge(u32::try_from(live.len()).unwrap_or(u32::MAX)) {
-        return failure(&error);
-    }
-
-    let entries: Vec<ZipEntry> = live
-        .iter()
+fn archive_entries(session: &str, live: &[AvatarRecord]) -> Vec<ZipEntry> {
+    live.iter()
         .map(|record| ZipEntry {
-            key: avatar_key(&session, &record.id),
+            key: avatar_key(session, &record.id),
             name: format!("{}.png", record.id),
             size: record.bytes,
             created_at: record.created_at,
         })
-        .collect();
+        .collect()
+}
+
+async fn archive_live(
+    site: &Site,
+    session: &str,
+    ip: &str,
+) -> std::result::Result<Vec<AvatarRecord>, AppError> {
+    let live = archive_records(site, session).await?;
+    admit_archive(site, ip, &live).await?;
+    let mut budget = SubrequestBudget::new(site.max_subrequests());
+    budget.charge(u32::try_from(live.len()).unwrap_or(u32::MAX))?;
+    Ok(live)
+}
+
+async fn download_all(req: Request, ctx: RouteContext<()>) -> Result<Response> {
+    let site = Site::from_env(&ctx.env);
+    let session = session_id(&req);
+    let ip = client_ip(req.headers());
+    let live = match archive_live(&site, &session, &ip).await {
+        Ok(live) => live,
+        Err(error) => return failure(&error),
+    };
+    let entries = archive_entries(&session, &live);
     let bucket = match site.bucket() {
         Ok(bucket) => bucket,
         Err(error) => return failure(&error),
@@ -653,21 +781,25 @@ async fn download_all(req: Request, ctx: RouteContext<()>) -> Result<Response> {
     Ok(response)
 }
 
+fn static_asset(path: &str) -> Option<(&'static [u8], &'static str)> {
+    match path {
+        "style.css" => Some((STYLE_CSS, "text/css")),
+        "app.js" => Some((APP_JS, "text/javascript")),
+        "hydrate.js" => Some((HYDRATE_JS, "text/javascript")),
+        "favicon.ico" => Some((FAVICON_ICO, "image/x-icon")),
+        "favicon.svg" => Some((FAVICON_SVG, "image/svg+xml")),
+        "favicon-32.png" => Some((FAVICON_32, "image/png")),
+        "favicon-180.png" => Some((FAVICON_180, "image/png")),
+        _ => None,
+    }
+}
+
 async fn static_file(_req: Request, ctx: RouteContext<()>) -> Result<Response> {
     let Some(path) = ctx.param("path") else {
         return not_found();
     };
-    let (bytes, content_type): (&[u8], &str) = match path.as_str() {
-        "style.css" => (STYLE_CSS, "text/css"),
-        "app.js" | "hydrate.js" => (
-            if path == "app.js" { APP_JS } else { HYDRATE_JS },
-            "text/javascript",
-        ),
-        "favicon.ico" => (FAVICON_ICO, "image/x-icon"),
-        "favicon.svg" => (FAVICON_SVG, "image/svg+xml"),
-        "favicon-32.png" => (FAVICON_32, "image/png"),
-        "favicon-180.png" => (FAVICON_180, "image/png"),
-        _ => return not_found(),
+    let Some((bytes, content_type)) = static_asset(path.as_str()) else {
+        return not_found();
     };
     let mut response = Response::from_bytes(bytes.to_vec())?;
     response.headers_mut().set("Content-Type", content_type)?;
@@ -680,39 +812,56 @@ async fn favicon(_req: Request, _ctx: RouteContext<()>) -> Result<Response> {
     Ok(response)
 }
 
+fn expired_key(object: &Object, now: i64) -> Option<String> {
+    let expires = object
+        .custom_metadata()
+        .ok()
+        .and_then(|metadata| metadata.get("expires_at").cloned())
+        .and_then(|value| value.parse::<i64>().ok());
+    expires
+        .is_some_and(|expires| expires <= now)
+        .then(|| object.key())
+}
+
+async fn purge_page(
+    bucket: &Bucket,
+    cursor: Option<String>,
+    now: i64,
+) -> std::result::Result<(Vec<String>, Option<String>), AppError> {
+    let mut request = bucket
+        .list()
+        .prefix("avatars/")
+        .include(vec![worker::Include::CustomMetadata]);
+    if let Some(cursor) = cursor {
+        request = request.cursor(cursor);
+    }
+    let listed = request.execute().await.map_err(|_| AppError::Storage)?;
+    let keys = listed
+        .objects()
+        .iter()
+        .filter_map(|object| expired_key(object, now))
+        .collect();
+    let next = if listed.truncated() {
+        listed.cursor()
+    } else {
+        None
+    };
+    Ok((keys, next))
+}
+
 async fn purge_expired(site: &Site) -> std::result::Result<(), AppError> {
     let bucket = site.bucket()?;
     let now = Utc::now().timestamp();
-    let mut cursor: Option<String> = None;
+    let mut cursor = None;
     loop {
-        let mut request = bucket
-            .list()
-            .prefix("avatars/")
-            .include(vec![worker::Include::CustomMetadata]);
-        if let Some(cursor) = &cursor {
-            request = request.cursor(cursor.clone());
+        let (keys, next) = purge_page(&bucket, cursor, now).await?;
+        for key in keys {
+            bucket.delete(key).await.map_err(|_| AppError::Storage)?;
         }
-        let listed = request.execute().await.map_err(|_| AppError::Storage)?;
-        for object in listed.objects() {
-            let expires = object
-                .custom_metadata()
-                .ok()
-                .and_then(|metadata| metadata.get("expires_at").cloned())
-                .and_then(|value| value.parse::<i64>().ok());
-            if expires.is_some_and(|expires| expires <= now) {
-                bucket
-                    .delete(object.key())
-                    .await
-                    .map_err(|_| AppError::Storage)?;
-            }
-        }
-        if !listed.truncated() {
+        let Some(next) = next else {
             break;
-        }
-        cursor = listed.cursor();
-        if cursor.is_none() {
-            break;
-        }
+        };
+        cursor = Some(next);
     }
     Ok(())
 }

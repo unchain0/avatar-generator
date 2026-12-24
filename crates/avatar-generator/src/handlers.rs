@@ -152,6 +152,34 @@ async fn fetch_batch(
     Ok(futures_util::future::join_all(tasks).await)
 }
 
+async fn store_avatar_record(
+    state: &AppState,
+    session: &str,
+    guard: &mut ReservationGuard,
+    record: AvatarRecord,
+    bytes: &[u8],
+) -> Result<Option<AvatarView>, GenerateFailure> {
+    let view = record.view();
+    match state.store.save(record, bytes).await {
+        Ok(()) => {
+            guard.remaining = guard.remaining.saturating_sub(1);
+            state.store.release_reservation(session, 1);
+            Ok(Some(view))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {
+            warn!(session = %session, "storage quota refused the avatar");
+            Err(GenerateFailure {
+                status: StatusCode::INSUFFICIENT_STORAGE,
+                message: e.to_string(),
+            })
+        }
+        Err(e) => {
+            error!("failed to persist avatar: {e}");
+            Ok(None)
+        }
+    }
+}
+
 /// Saves the fetched avatars and reports the stored views in request order.
 async fn store_batch(
     state: &AppState,
@@ -174,27 +202,100 @@ async fn store_batch(
                     session_id: session.to_owned(),
                     bytes: 0,
                 };
-                let view = record.view();
-                match state.store.save(record, &bytes).await {
-                    Ok(()) => {
-                        guard.remaining = guard.remaining.saturating_sub(1);
-                        state.store.release_reservation(session, 1);
-                        results.push((index, view));
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {
-                        warn!(session = %session, "storage quota refused the avatar");
-                        return Err(GenerateFailure {
-                            status: StatusCode::INSUFFICIENT_STORAGE,
-                            message: e.to_string(),
-                        });
-                    }
-                    Err(e) => error!("failed to persist avatar: {e}"),
+                if let Some(view) =
+                    store_avatar_record(state, session, guard, record, &bytes).await?
+                {
+                    results.push((index, view));
                 }
             }
             Err(e) => warn!("avatar {index} ({seed}) failed: {e}"),
         }
     }
     Ok(results)
+}
+
+fn generation_failure(status: StatusCode, message: impl Into<String>) -> GenerateFailure {
+    GenerateFailure {
+        status,
+        message: message.into(),
+    }
+}
+
+fn validate_generation(
+    state: &AppState,
+    payload: &GenerateRequest,
+) -> Result<crate::models::ValidatedRequest, GenerateFailure> {
+    validate_generate_request(payload, state.config.default_ttl_days)
+        .map_err(|error| generation_failure(StatusCode::BAD_REQUEST, error.to_string()))
+}
+
+fn charge_generation(
+    state: &AppState,
+    peer: Option<SocketAddr>,
+    headers: &HeaderMap,
+    count: u32,
+) -> Result<(), GenerateFailure> {
+    // The budget buys avatars, not requests: asking for fifty costs fifty.
+    let address = crate::proxy::client_ip_opt(headers, peer, &state.config.trusted_proxies);
+    if state.rate.check_n(&address.to_string(), count) {
+        Ok(())
+    } else {
+        Err(generation_failure(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate limit exceeded",
+        ))
+    }
+}
+
+async fn reserve_generation(
+    state: &AppState,
+    session: &str,
+    count: u32,
+) -> Result<ReservationGuard, GenerateFailure> {
+    let count_usize = count as usize;
+    if let Err(error) = state.store.can_admit(count_usize).await {
+        warn!(session = %session, requested = count, "storage quota refused");
+        return Err(generation_failure(
+            StatusCode::INSUFFICIENT_STORAGE,
+            error.to_string(),
+        ));
+    }
+    if let Err(error) = state.store.reserve_capacity(session, count_usize).await {
+        return Err(generation_failure(
+            StatusCode::TOO_MANY_REQUESTS,
+            error.to_string(),
+        ));
+    }
+    Ok(ReservationGuard {
+        session: session.to_owned(),
+        remaining: count_usize,
+        store: state.store.clone(),
+    })
+}
+
+async fn render_generation(
+    state: &AppState,
+    session: &str,
+    validated: &crate::models::ValidatedRequest,
+    guard: &mut ReservationGuard,
+) -> Result<Vec<AvatarView>, GenerateFailure> {
+    let base_seed = validated.seed.clone().unwrap_or_else(random_base_seed);
+    let options = validated.options;
+    let expires_at = Utc::now() + ChronoDuration::days(validated.ttl_days);
+    let fetched = fetch_batch(state, &base_seed, options, validated.count).await?;
+    let mut results = store_batch(state, session, options, expires_at, guard, fetched).await?;
+    results.sort_by_key(|(index, _)| *index);
+    let avatars = results
+        .into_iter()
+        .map(|(_, view)| view)
+        .collect::<Vec<_>>();
+    if avatars.is_empty() {
+        return Err(generation_failure(
+            StatusCode::BAD_GATEWAY,
+            "no avatars could be generated",
+        ));
+    }
+    Ok(avatars)
 }
 
 /// One generation run: validation, quotas, the upstream fetch and the store.
@@ -215,67 +316,10 @@ pub async fn generate_avatars(
     headers: &HeaderMap,
     payload: &GenerateRequest,
 ) -> Result<Vec<AvatarView>, GenerateFailure> {
-    let validated =
-        validate_generate_request(payload, state.config.default_ttl_days).map_err(|err| {
-            GenerateFailure {
-                status: StatusCode::BAD_REQUEST,
-                message: err.to_string(),
-            }
-        })?;
-
-    // The budget buys avatars, not requests: asking for fifty costs fifty.
-    let address = crate::proxy::client_ip_opt(headers, peer, &state.config.trusted_proxies);
-    if !state.rate.check_n(&address.to_string(), validated.count) {
-        return Err(GenerateFailure {
-            status: StatusCode::TOO_MANY_REQUESTS,
-            message: "rate limit exceeded".to_owned(),
-        });
-    }
-
-    if let Err(e) = state.store.can_admit(validated.count as usize).await {
-        warn!(session = %session, requested = validated.count, "storage quota refused");
-        return Err(GenerateFailure {
-            status: StatusCode::INSUFFICIENT_STORAGE,
-            message: e.to_string(),
-        });
-    }
-
-    if let Err(e) = state
-        .store
-        .reserve_capacity(session, validated.count as usize)
-        .await
-    {
-        return Err(GenerateFailure {
-            status: StatusCode::TOO_MANY_REQUESTS,
-            message: e.to_string(),
-        });
-    }
-
-    let mut guard = ReservationGuard {
-        session: session.to_owned(),
-        remaining: validated.count as usize,
-        store: state.store.clone(),
-    };
-
-    let base_seed = validated.seed.clone().unwrap_or_else(random_base_seed);
-    let options = validated.options;
-    let expires_at = Utc::now() + ChronoDuration::days(validated.ttl_days);
-    let fetched = fetch_batch(state, &base_seed, options, validated.count).await?;
-    let mut results = store_batch(state, session, options, expires_at, &mut guard, fetched).await?;
-    results.sort_by_key(|(index, _)| *index);
-    let avatars = results
-        .into_iter()
-        .map(|(_, view)| view)
-        .collect::<Vec<_>>();
-
-    if avatars.is_empty() {
-        return Err(GenerateFailure {
-            status: StatusCode::BAD_GATEWAY,
-            message: "no avatars could be generated".to_owned(),
-        });
-    }
-
-    Ok(avatars)
+    let validated = validate_generation(state, payload)?;
+    charge_generation(state, peer, headers, validated.count)?;
+    let mut guard = reserve_generation(state, session, validated.count).await?;
+    render_generation(state, session, &validated, &mut guard).await
 }
 
 pub async fn generate(
@@ -400,6 +444,38 @@ pub struct PreviewQuery {
     size: Option<u32>,
 }
 
+fn bad_preview(message: &str) -> Response {
+    (StatusCode::BAD_REQUEST, message.to_owned()).into_response()
+}
+
+fn preview_values(query: &PreviewQuery) -> Result<(RoboSet, Background, u32), String> {
+    let set = RoboSet::parse(&query.set).map_err(|err| PreviewQueryError::from(err).to_string())?;
+    let background = Background::parse(query.background.as_deref().unwrap_or("none"))
+        .map_err(|err| PreviewQueryError::from(err).to_string())?;
+    // Previews are not stored, so they take any square size the renderer
+    // supports; only the bound matters.
+    let size = validate_preview_size(query.size.unwrap_or(PREVIEW_DEFAULT_SIZE))
+        .map_err(|err| err.to_string())?;
+    Ok((set, background, size))
+}
+
+async fn preview_response(
+    state: &AppState,
+    set: RoboSet,
+    background: Background,
+    size: u32,
+) -> Response {
+    match render_preview(state, set, background, size).await {
+        Ok(bytes) => png_preview(bytes),
+        Err(PreviewError::Misconfigured) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "avatar renderer misconfigured",
+        )
+            .into_response(),
+        Err(_) => (StatusCode::BAD_GATEWAY, "preview unavailable").into_response(),
+    }
+}
+
 /// Renders the UI previews through the same upstream as generation, so the
 /// browser never depends on a third party and CSP can stay `self`.
 pub async fn preview(
@@ -408,31 +484,9 @@ pub async fn preview(
     headers: HeaderMap,
     Query(query): Query<PreviewQuery>,
 ) -> Response {
-    let set = match RoboSet::parse(&query.set) {
-        Ok(set) => set,
-        Err(err) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                PreviewQueryError::from(err).to_string(),
-            )
-                .into_response();
-        }
-    };
-    let background = match Background::parse(query.background.as_deref().unwrap_or("none")) {
-        Ok(background) => background,
-        Err(err) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                PreviewQueryError::from(err).to_string(),
-            )
-                .into_response();
-        }
-    };
-    // Previews are not stored, so they take any square size the renderer
-    // supports; only the bound matters.
-    let size = match validate_preview_size(query.size.unwrap_or(PREVIEW_DEFAULT_SIZE)) {
-        Ok(size) => size,
-        Err(err) => return (StatusCode::BAD_REQUEST, err.to_string()).into_response(),
+    let (set, background, size) = match preview_values(&query) {
+        Ok(values) => values,
+        Err(message) => return bad_preview(&message),
     };
 
     let key = (format!("{}-{}", set.as_str(), background.as_str()), size);
@@ -449,15 +503,7 @@ pub async fn preview(
         return (StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded").into_response();
     }
 
-    match render_preview(&state, set, background, size).await {
-        Ok(bytes) => png_preview(bytes),
-        Err(PreviewError::Misconfigured) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "avatar renderer misconfigured",
-        )
-            .into_response(),
-        Err(_) => (StatusCode::BAD_GATEWAY, "preview unavailable").into_response(),
-    }
+    preview_response(&state, set, background, size).await
 }
 
 enum PreviewError {

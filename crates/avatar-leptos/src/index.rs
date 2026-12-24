@@ -731,7 +731,7 @@ mod tests {
     }
 
     #[test]
-    fn lang_switch_renders_pt_and_en_with_the_pressed_button() {
+    fn lang_switch_renders_pt_with_the_pressed_button() {
         let pt = rendered("pt-br");
         assert!(pt.contains("data-lang=\"pt-br\""), "{pt}");
         assert!(pt.contains("aria-label=\"Português (PT)\""), "{pt}");
@@ -740,7 +740,10 @@ mod tests {
         assert!(pt.contains("data-lang=\"en\""), "{pt}");
         assert!(pt.contains("aria-label=\"English (EN)\""), "{pt}");
         assert!(pt.contains(">PT</button>"), "{pt}");
+    }
 
+    #[test]
+    fn lang_switch_renders_en_with_the_pressed_button() {
         let en = rendered("en");
         assert!(en.contains("data-lang=\"en\""), "{en}");
         assert!(

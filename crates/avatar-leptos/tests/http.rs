@@ -5,40 +5,37 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
+fn closing_tag(lower: &str) -> Option<&'static str> {
+    if lower.starts_with("<script") {
+        Some("</script>")
+    } else if lower.starts_with("<style") {
+        Some("</style>")
+    } else {
+        None
+    }
+}
+
+fn skip_markup(after: &str) -> Option<&str> {
+    let lower = after.to_ascii_lowercase();
+    closing_tag(&lower).map_or_else(
+        || after.find('>').map(|end| &after[end + 1..]),
+        |closing| lower.find(closing).map(|end| &after[end + closing.len()..]),
+    )
+}
+
 fn strip_tags(html: &str) -> String {
     let mut text = String::new();
     let mut rest = html;
-    while !rest.is_empty() {
-        match rest.find('<') {
-            None => {
-                text.push_str(rest);
-                break;
-            }
-            Some(index) => {
-                text.push_str(&rest[..index]);
-                text.push(' ');
-                let after = &rest[index..];
-                let lower = after.to_ascii_lowercase();
-                let closing = if lower.starts_with("<script") {
-                    Some("</script>")
-                } else if lower.starts_with("<style") {
-                    Some("</style>")
-                } else {
-                    None
-                };
-                match closing {
-                    Some(closing) => match lower.find(closing) {
-                        Some(end) => rest = &after[end + closing.len()..],
-                        None => break,
-                    },
-                    None => match after.find('>') {
-                        Some(end) => rest = &after[end + 1..],
-                        None => break,
-                    },
-                }
-            }
-        }
+    while let Some(index) = rest.find('<') {
+        text.push_str(&rest[..index]);
+        text.push(' ');
+        let after = &rest[index..];
+        let Some(next) = skip_markup(after) else {
+            return text;
+        };
+        rest = next;
     }
+    text.push_str(rest);
     text
 }
 

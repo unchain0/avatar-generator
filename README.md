@@ -2,8 +2,6 @@
 
 Self-hosted RoboHash avatar generator. Public deployment: <https://avatar.unchain0.com>
 
-**Status:** Active
-
 It generates seeded robot avatars through a RoboHash-compatible renderer and
 serves them from your domain. The Axum server renders the gallery with Leptos
 SSR (`crates/avatar-leptos/`), hydrates it with the cargo-leptos bundle at

@@ -1,21 +1,16 @@
-# Rust
+# Build output
 /target
 **/*.rs.bk
 lcov.info
-coverage-summary.json
 
-# Runtime data (cached avatars + index)
+# Runtime data (cached avatars and session index)
 /data
 
-# Local env
+# Local environment
 .env
 
-# Editors / OS
+# Editors and OS
 .idea/
 .vscode/
 .DS_Store
 Thumbs.db
-
-# Verification scratch is under /tmp; keep skill evidence text but ignore bulky binaries if re-copied
-.cursor/skills/verify-avatar-generator/evidence/**/*.png
-.cursor/skills/verify-avatar-generator/evidence/**/*.zip

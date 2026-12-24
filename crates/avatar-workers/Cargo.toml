@@ -41,6 +41,8 @@ cargo = { level = "deny", priority = -1 }
 # Upstream Workers dependencies pull duplicate versions that are not selectable
 # from this manifest; every other cargo lint is on.
 multiple_crate_versions = "allow"
+cognitive_complexity = "deny"
+too_many_lines = "deny"
 
 [lints]
 workspace = true

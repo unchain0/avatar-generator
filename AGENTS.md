@@ -49,8 +49,11 @@ workspace and is excluded from the root one.
 - `static/` shared by the app and the Worker build and served as-is. The
   OpenAPI document lives in `crates/avatar-generator/openapi.json` and is
   embedded into the binary for `/api/v1/openapi.json`.
-- `Makefile` has `check` (format, Clippy, tests) and `coverage` (100% line
-  gate for both workspace crates).
+- `Makefile` has `check` (complexity, format, Clippy, tests), `complexity`
+  (cyclomatic limit via `rust-code-analysis-cli`) and `coverage` (100% line
+  gate for both workspace crates). `clippy.toml` sets the Clippy cognitive
+  complexity (20) and function length (100) thresholds; `.githooks/pre-commit`
+  runs `make complexity`.
 
 ## Validation ladder
 
@@ -62,22 +65,27 @@ Tests and coverage need PostgreSQL: `docker compose up -d db` and
 
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
-3. The test that covers the change, then `cargo test --workspace --all-targets`
+3. `make complexity`, which fails when any Rust function exceeds cyclomatic
+   complexity 10 (override with `COMPLEXITY_MAX=5`; Rust counts `?` and
+   `match` arms, so Radon rank A is not a practical Rust ceiling)
+4. The test that covers the change, then `cargo test --workspace --all-targets`
    (`cargo nextest run --workspace` when installed)
-4. Coverage: `make coverage` runs `cargo llvm-cov` for both crates and fails
+5. Coverage: `make coverage` runs `cargo llvm-cov` for both crates and fails
    on any `DA:<line>,0` outside `src/main.rs` and `/registry/`. `make check`
-   runs 1 to 3.
+   runs 1 to 4.
 
 Clippy's `all`, `pedantic`, `nursery` and `cargo` groups are denied in
 `Cargo.toml` for both workspaces. Refactor the finding instead of adding an
 allow; the only exception is `multiple_crate_versions`, which tracks upstream
 duplicate dependency versions. `clippy::restriction` is not enabled as a group
 because Clippy itself warns that it is not meant to be used that way.
+`cognitive_complexity` and `too_many_lines` are enabled individually with the
+thresholds in `clippy.toml`.
 
-CI runs fmt, clippy, the full suite, the 100% line coverage gate, the Leptos
-and Worker builds, and `cargo audit`. Install tools with
-`cargo binstall cargo-nextest cargo-llvm-cov cargo-audit` instead of compiling
-them.
+CI runs fmt, clippy, the complexity gate, the full suite, the 100% line
+coverage gate, the Leptos and Worker builds, and `cargo audit`. Install tools
+with `cargo binstall cargo-nextest cargo-llvm-cov cargo-audit
+rust-code-analysis-cli` instead of compiling them.
 
 Optional linker speed-up on Linux, only where `mold` is installed; never commit
 a linker the machine does not have:
@@ -101,6 +109,9 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
   handlers and pages reuse them.
 - Fail closed and never leak paths, upstream URLs or secrets in a response.
 - Small vertical slices: model, handler, page and tests in one pull request.
+- Refactor any function above cyclomatic complexity 10 before committing:
+  `make complexity` fails on it, and `.githooks/pre-commit` runs the same
+  gate when `core.hooksPath` points to `.githooks`.
 
 ## Tests
 

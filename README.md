@@ -39,6 +39,8 @@ English (en).
   `ghcr.io/e1ven/robohash` serves the same artwork on a private network.
 - Optional: `cargo-llvm-cov` for `make coverage`, and `cargo-leptos` 0.3.10
   with the `wasm32-unknown-unknown` target to rebuild the hydration bundle.
+- `rust-code-analysis-cli` for `make complexity` and `make check`; install
+  with `cargo binstall rust-code-analysis-cli`.
 - Optional: Docker for the container image. Worker deployment tooling is
   listed in `crates/avatar-workers/README.md`.
 
@@ -204,16 +206,30 @@ export DATABASE_URL=postgres://avatar:avatar@localhost:5432/avatar_generator
 
 ```bash
 make check
+make complexity
 make coverage
 cargo audit
 cargo leptos build -p avatar-leptos
 ```
 
-`make check` runs the format check, Clippy and the test suite for both
-workspace crates. `make coverage` runs `cargo llvm-cov` for the app and for
+`make check` runs the complexity gate, format check, Clippy and the test suite
+for both workspace crates. `make coverage` runs `cargo llvm-cov` for the app and for
 `avatar-leptos` and fails on any `DA:<line>,0` record outside the process
 entrypoints (`src/main.rs`) and third-party `/registry/` paths, so coverage
 stays at 100% of measured lines. CI enforces the same gate.
+
+`make complexity` runs `rust-code-analysis-cli` over every Rust source file
+under `crates/` and fails when any function exceeds cyclomatic complexity 10
+(`make complexity COMPLEXITY_MAX=5` to tighten it). Rust counts `?` and every
+`match` arm, so the Python Radon rank A ceiling of 5 flags ordinary enum
+dispatch and error propagation; 10 is the enforced ceiling here. Clippy also
+denies `cognitive_complexity` above 20 and `too_many_lines` above 100 through
+`clippy.toml`.
+
+The repository hook `.githooks/pre-commit` runs `make complexity` before each
+commit. Enable it with `git config core.hooksPath .githooks`; if your machine
+already sets a global hooks path, call `make complexity` from that hook or
+merge the two.
 
 Clippy enables the `all`, `pedantic`, `nursery` and `cargo` groups at deny
 level in `Cargo.toml`; `AGENTS.md` lists the repository conventions. CI also

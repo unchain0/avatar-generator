@@ -137,9 +137,72 @@ async fn api_index_and_openapi_are_served() {
     );
     let spec = json_body(&bytes);
     assert_eq!(spec["openapi"], "3.1.0");
-    assert!(spec["paths"].get("/api/v1/avatars/{seed}").is_some());
-    assert!(spec["paths"].get("/api/v1/batches").is_some());
-    assert!(spec["components"]["schemas"].get("BatchResponse").is_some());
+    assert_eq!(spec["info"]["title"], "Avatar Generator API");
+    assert_eq!(spec["info"]["version"], "1.0.0");
+    for path in [
+        "/api/v1",
+        "/api/v1/openapi.json",
+        "/api/v1/avatars/{seed}",
+        "/api/v1/avatars/{seed}/metadata",
+        "/api/v1/batches",
+    ] {
+        assert!(spec["paths"].get(path).is_some(), "missing path {path}");
+    }
+
+    let avatar_get = &spec["paths"]["/api/v1/avatars/{seed}"]["get"];
+    let params = avatar_get["parameters"].as_array().unwrap();
+    let names: Vec<&str> = params
+        .iter()
+        .filter_map(|parameter| parameter["name"].as_str())
+        .collect();
+    for name in ["seed", "set", "bg", "bgset", "background", "size"] {
+        assert!(names.contains(&name), "missing parameter {name}");
+    }
+    assert_eq!(
+        avatar_get["responses"]["200"]["content"]["image/png"]["schema"]["type"],
+        "string"
+    );
+    assert!(avatar_get["responses"]["200"]["headers"]
+        .get("ETag")
+        .is_some());
+    assert!(avatar_get["responses"]["200"]["headers"]
+        .get("X-Avatar-Sha256")
+        .is_some());
+    assert!(avatar_get["responses"].get("304").is_some());
+    assert!(avatar_get["responses"].get("429").is_some());
+
+    let metadata_get = &spec["paths"]["/api/v1/avatars/{seed}/metadata"]["get"];
+    assert_eq!(
+        metadata_get["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/Metadata"
+    );
+    let batch_post = &spec["paths"]["/api/v1/batches"]["post"];
+    assert_eq!(
+        batch_post["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/BatchRequest"
+    );
+    assert_eq!(
+        batch_post["responses"]["200"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/BatchResponse"
+    );
+    assert_eq!(
+        spec["paths"]["/api/v1"]["get"]["responses"]["200"]["content"]["application/json"]
+            ["schema"]["$ref"],
+        "#/components/schemas/ApiIndex"
+    );
+    for schema in [
+        "ApiIndex",
+        "ErrorBody",
+        "Metadata",
+        "BatchRequest",
+        "BatchResponse",
+        "BatchAvatar",
+    ] {
+        assert!(
+            spec["components"]["schemas"].get(schema).is_some(),
+            "missing schema {schema}"
+        );
+    }
 }
 
 #[tokio::test]

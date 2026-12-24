@@ -144,8 +144,8 @@ curl -X POST http://localhost:8080/api/v1/batches \
 Public renders are cached in process for one hour (up to 256 entries) and
 reused across requests and repeated batch seeds.
 
-The OpenAPI 3.1 source is `crates/avatar-generator/openapi.json`, embedded into
-the binary at `/api/v1/openapi.json`.
+The OpenAPI 3.1 document is generated from the handlers and schemas in
+`crates/avatar-generator/src/api.rs` with `utoipa` and `utoipa-axum`.
 
 ## Project layout
 

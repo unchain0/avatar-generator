@@ -14,16 +14,18 @@ use axum::{
         HeaderMap, HeaderValue, StatusCode,
     },
     response::{IntoResponse, Response},
-    Json,
+    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{error, warn};
+use utoipa::{OpenApi, ToSchema};
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 const API_CACHE_CONTROL: &str = "public, max-age=86400";
 const API_CACHE_TTL: Duration = Duration::from_secs(3600);
@@ -99,6 +101,12 @@ pub enum ApiError {
     Unavailable,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+struct ErrorBody {
+    error: String,
+    code: String,
+}
+
 impl ApiError {
     fn invalid(code: &'static str, message: impl Into<String>) -> Self {
         Self::Invalid {
@@ -135,7 +143,10 @@ impl IntoResponse for ApiError {
         };
         let mut response = (
             status,
-            Json(serde_json::json!({ "error": message, "code": code })),
+            Json(ErrorBody {
+                error: message,
+                code: code.to_string(),
+            }),
         )
             .into_response();
         if status == StatusCode::TOO_MANY_REQUESTS {
@@ -373,29 +384,115 @@ fn matches_etag(headers: &HeaderMap, etag: &str) -> bool {
     })
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct ApiEndpoint {
+    method: &'static str,
+    path: &'static str,
+    description: &'static str,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct ApiIndex {
+    name: &'static str,
+    version: &'static str,
+    description: &'static str,
+    openapi: &'static str,
+    endpoints: Vec<ApiEndpoint>,
+}
+
+/// `OpenAPI` 3.1 metadata and reusable schemas for this API.
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    info(
+        title = "Avatar Generator API",
+        version = "1.0.0",
+        description = "RoboHash-compatible avatar rendering with deterministic seeds, metadata, ETags and batch generation. Public endpoints under /api/v1 are sessionless and rate limited per client IP."
+    ),
+    tags(
+        (name = "api", description = "Discovery and contract"),
+        (name = "avatars", description = "Avatar rendering and metadata")
+    ),
+    components(schemas(
+        ApiIndex,
+        ApiEndpoint,
+        ErrorBody,
+        Metadata,
+        BatchRequest,
+        SizeInput,
+        BatchResponse,
+        BatchAvatar
+    ))
+)]
+struct ApiDoc;
+
+/// Builds the versioned public router and its generated `OpenAPI` document.
+pub fn router() -> (Router<AppState>, Arc<str>) {
+    let (router, openapi) = OpenApiRouter::<AppState>::with_openapi(ApiDoc::openapi())
+        .routes(routes!(index))
+        .routes(routes!(openapi))
+        .routes(routes!(avatar))
+        .routes(routes!(metadata))
+        .routes(routes!(batch))
+        .split_for_parts();
+    let json = openapi.to_pretty_json().unwrap_or_default();
+    (router, Arc::from(json))
+}
+
 /// Discoverability document for the public API.
-pub async fn index() -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "name": "avatar-generator",
-        "version": "v1",
-        "description": "RoboHash-compatible avatar rendering with metadata, batch generation and ETags",
-        "openapi": "/api/v1/openapi.json",
-        "endpoints": [
-            {"method": "GET", "path": "/api/v1/avatars/{seed}", "description": "Render one deterministic PNG avatar"},
-            {"method": "GET", "path": "/api/v1/avatars/{seed}/metadata", "description": "Render one avatar and return its metadata"},
-            {"method": "POST", "path": "/api/v1/batches", "description": "Render a deterministic batch of derived avatars"}
-        ]
-    }))
+#[utoipa::path(
+    get,
+    path = "/api/v1",
+    operation_id = "api_index",
+    tag = "api",
+    responses((status = 200, description = "API index", body = ApiIndex))
+)]
+pub(crate) async fn index() -> Json<ApiIndex> {
+    Json(ApiIndex {
+        name: "avatar-generator",
+        version: "v1",
+        description:
+            "RoboHash-compatible avatar rendering with metadata, batch generation and ETags",
+        openapi: "/api/v1/openapi.json",
+        endpoints: vec![
+            ApiEndpoint {
+                method: "GET",
+                path: "/api/v1/avatars/{seed}",
+                description: "Render one deterministic PNG avatar",
+            },
+            ApiEndpoint {
+                method: "GET",
+                path: "/api/v1/avatars/{seed}/metadata",
+                description: "Render one avatar and return its metadata",
+            },
+            ApiEndpoint {
+                method: "POST",
+                path: "/api/v1/batches",
+                description: "Render a deterministic batch of derived avatars",
+            },
+        ],
+    })
 }
 
 /// `OpenAPI` 3.1 document for the public API.
-pub async fn openapi() -> Response {
+#[utoipa::path(
+    get,
+    path = "/api/v1/openapi.json",
+    operation_id = "openapi_document",
+    tag = "api",
+    responses((
+        status = 200,
+        description = "OpenAPI 3.1 document",
+        body = serde_json::Value,
+        content_type = "application/json"
+    ))
+)]
+pub async fn openapi(State(state): State<AppState>) -> Response {
     (
         [
             (CONTENT_TYPE, "application/json"),
             (CACHE_CONTROL, "public, max-age=300"),
         ],
-        include_str!("../openapi.json"),
+        state.openapi.to_string(),
     )
         .into_response()
 }
@@ -406,6 +503,47 @@ pub async fn openapi() -> Response {
 ///
 /// Returns [`ApiError`] for invalid seed or query values, rate limits, or
 /// renderer failures.
+#[utoipa::path(
+    get,
+    path = "/api/v1/avatars/{seed}",
+    operation_id = "render_avatar",
+    tag = "avatars",
+    params(
+        ("seed" = String, Path, description = "Seed string, 1..=128 characters after trimming"),
+        ("set" = Option<String>, Query, description = "RoboHash set: set1..set5 (default set1)"),
+        ("bg" = Option<String>, Query, description = "Background: bg1, bg2 or none (default none)"),
+        ("bgset" = Option<String>, Query, description = "Alias for bg"),
+        ("background" = Option<String>, Query, description = "Alias for bg"),
+        ("size" = Option<String>, Query, description = "Square size 16..=1024, accepts N or NxN with equal sides (default 300)")
+    ),
+    responses(
+        (
+            status = 200,
+            description = "PNG avatar",
+            body = String,
+            content_type = "image/png",
+            headers(
+                ("ETag" = String, description = "Quoted SHA-256 of the PNG bytes"),
+                ("Cache-Control" = String, description = "Public cache lifetime"),
+                ("X-Avatar-Sha256" = String, description = "Lowercase hex SHA-256 of the PNG bytes"),
+                ("X-Avatar-Set" = String, description = "Applied RoboHash set"),
+                ("X-Avatar-Background" = String, description = "Applied background"),
+                ("X-Avatar-Size" = String, description = "Applied square size in pixels")
+            )
+        ),
+        (status = 304, description = "If-None-Match matched the current ETag"),
+        (status = 400, description = "Invalid seed or query value", body = ErrorBody),
+        (
+            status = 429,
+            description = "Rate limit exceeded",
+            body = ErrorBody,
+            headers(("Retry-After" = String, description = "Seconds until the budget resets"))
+        ),
+        (status = 500, description = "Renderer misconfigured", body = ErrorBody),
+        (status = 502, description = "Renderer unavailable", body = ErrorBody),
+        (status = 503, description = "Renderer busy", body = ErrorBody)
+    )
+)]
 pub async fn avatar(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -434,7 +572,7 @@ pub async fn avatar(
     Ok(response)
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 struct Metadata {
     seed: String,
     set: &'static str,
@@ -455,6 +593,38 @@ struct Metadata {
 ///
 /// Returns [`ApiError`] for invalid seed or query values, rate limits, or
 /// renderer failures.
+#[utoipa::path(
+    get,
+    path = "/api/v1/avatars/{seed}/metadata",
+    operation_id = "avatar_metadata",
+    tag = "avatars",
+    params(
+        ("seed" = String, Path, description = "Seed string, 1..=128 characters after trimming"),
+        ("set" = Option<String>, Query, description = "RoboHash set: set1..set5 (default set1)"),
+        ("bg" = Option<String>, Query, description = "Background: bg1, bg2 or none (default none)"),
+        ("bgset" = Option<String>, Query, description = "Alias for bg"),
+        ("background" = Option<String>, Query, description = "Alias for bg"),
+        ("size" = Option<String>, Query, description = "Square size 16..=1024, accepts N or NxN with equal sides (default 300)")
+    ),
+    responses(
+        (
+            status = 200,
+            description = "Avatar metadata",
+            body = Metadata,
+            headers(("Cache-Control" = String, description = "Public cache lifetime"))
+        ),
+        (status = 400, description = "Invalid seed or query value", body = ErrorBody),
+        (
+            status = 429,
+            description = "Rate limit exceeded",
+            body = ErrorBody,
+            headers(("Retry-After" = String, description = "Seconds until the budget resets"))
+        ),
+        (status = 500, description = "Renderer misconfigured", body = ErrorBody),
+        (status = 502, description = "Renderer unavailable", body = ErrorBody),
+        (status = 503, description = "Renderer busy", body = ErrorBody)
+    )
+)]
 pub async fn metadata(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -492,14 +662,14 @@ pub async fn metadata(
     Ok(response)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 #[serde(untagged)]
 enum SizeInput {
     Number(u32),
     Text(String),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct BatchRequest {
     #[serde(default)]
     seed: Option<String>,
@@ -513,7 +683,7 @@ pub(crate) struct BatchRequest {
     size: Option<SizeInput>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 struct BatchAvatar {
     index: u32,
     seed: String,
@@ -526,7 +696,7 @@ struct BatchAvatar {
     height: u32,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 struct BatchResponse {
     base_seed: String,
     count: usize,
@@ -624,6 +794,26 @@ async fn render_batch(state: &AppState, plan: &BatchPlan) -> Result<Vec<BatchAva
 }
 
 /// Renders a deterministic batch of avatars derived from one base seed.
+#[utoipa::path(
+    post,
+    path = "/api/v1/batches",
+    operation_id = "render_batch",
+    tag = "avatars",
+    request_body = BatchRequest,
+    responses(
+        (status = 200, description = "Rendered batch", body = BatchResponse),
+        (status = 400, description = "Invalid input", body = ErrorBody),
+        (
+            status = 429,
+            description = "Rate limit exceeded",
+            body = ErrorBody,
+            headers(("Retry-After" = String, description = "Seconds until the budget resets"))
+        ),
+        (status = 500, description = "Renderer misconfigured", body = ErrorBody),
+        (status = 502, description = "Renderer unavailable", body = ErrorBody),
+        (status = 503, description = "Renderer busy", body = ErrorBody)
+    )
+)]
 pub(crate) async fn batch(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,

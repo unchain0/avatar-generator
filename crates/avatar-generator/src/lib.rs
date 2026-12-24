@@ -40,6 +40,7 @@ pub struct AppState {
     pub archive_semaphore: Arc<Semaphore>,
     pub preview_cache: Arc<handlers::PreviewCache>,
     pub api_cache: Arc<api::ApiCache>,
+    pub openapi: Arc<str>,
 }
 
 pub fn build_state(config: Config, store: Arc<Store>) -> AppState {
@@ -53,6 +54,7 @@ pub fn build_state(config: Config, store: Arc<Store>) -> AppState {
         archive_semaphore: Arc::new(Semaphore::new(config.archive_concurrency.max(1))),
         preview_cache: Arc::new(handlers::PreviewCache::new()),
         api_cache: Arc::new(api::ApiCache::new()),
+        openapi: Arc::from(""),
         config: Arc::new(config),
     }
 }
@@ -65,7 +67,9 @@ fn build_client() -> reqwest::Client {
         .expect("failed to build HTTP client")
 }
 
-pub fn app(state: AppState) -> Router {
+pub fn app(mut state: AppState) -> Router {
+    let (api_router, openapi) = api::router();
+    state.openapi = openapi;
     let generator: avatar_leptos::GeneratorHandle =
         std::sync::Arc::new(handlers::AppAvatarGenerator {
             state: state.clone(),
@@ -91,11 +95,7 @@ pub fn app(state: AppState) -> Router {
             .route("/download/{id}", get(handlers::download))
             .route("/download-all", get(handlers::download_all))
             .route("/clear-all", post(handlers::clear_all))
-            .route("/api/v1", get(api::index))
-            .route("/api/v1/openapi.json", get(api::openapi))
-            .route("/api/v1/avatars/{seed}", get(api::avatar))
-            .route("/api/v1/avatars/{seed}/metadata", get(api::metadata))
-            .route("/api/v1/batches", post(api::batch))
+            .merge(api_router)
             .route("/static/{*path}", get(handlers::static_file))
             .route("/pkg/{*path}", get(handlers::pkg_file)),
     )

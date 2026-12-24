@@ -8,7 +8,7 @@ async fn cleanup_loop(store: Arc<Store>, interval: Duration) {
     ticker.tick().await;
     loop {
         ticker.tick().await;
-        match store.cleanup_expired(Utc::now()) {
+        match store.cleanup_expired(Utc::now()).await {
             Ok(removed) => tracing::info!(removed, "expired avatars cleaned up"),
             Err(e) => tracing::error!("cleanup failed: {e}"),
         }
@@ -24,8 +24,9 @@ async fn main() {
 
     let config = Config::from_env();
     let store = Arc::new(
-        Store::with_limits(config.data_dir.clone(), config.store_limits())
-            .expect("failed to init store"),
+        Store::connect(&config.database_url, config.store_limits())
+            .await
+            .expect("failed to connect to PostgreSQL and apply migrations"),
     );
 
     let cleanup_store = store.clone();

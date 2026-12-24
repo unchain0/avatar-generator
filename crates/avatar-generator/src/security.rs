@@ -136,13 +136,13 @@ mod tests {
     };
     use tower::ServiceExt;
 
-    async fn test_app() -> Router {
+    fn test_app() -> Router {
         Router::new().route("/", get(|| async { "ok" }).layer(SecurityHeadersLayer))
     }
 
     #[tokio::test]
     async fn security_headers_present_on_response() {
-        let app = test_app().await;
+        let app = test_app();
 
         let response = app
             .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())

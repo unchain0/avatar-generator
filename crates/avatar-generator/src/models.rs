@@ -37,23 +37,29 @@ pub enum RoboSet {
 }
 
 impl RoboSet {
-    pub fn as_str(self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
-            RoboSet::Set1 => "set1",
-            RoboSet::Set2 => "set2",
-            RoboSet::Set3 => "set3",
-            RoboSet::Set4 => "set4",
-            RoboSet::Set5 => "set5",
+            Self::Set1 => "set1",
+            Self::Set2 => "set2",
+            Self::Set3 => "set3",
+            Self::Set4 => "set4",
+            Self::Set5 => "set5",
         }
     }
 
+    /// Parses a set code (`set1`..`set5` or `1`..`5`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError::Set`] for any other value.
     pub fn parse(value: &str) -> Result<Self, ParseError> {
         match value {
-            "set1" | "1" => Ok(RoboSet::Set1),
-            "set2" | "2" => Ok(RoboSet::Set2),
-            "set3" | "3" => Ok(RoboSet::Set3),
-            "set4" | "4" => Ok(RoboSet::Set4),
-            "set5" | "5" => Ok(RoboSet::Set5),
+            "set1" | "1" => Ok(Self::Set1),
+            "set2" | "2" => Ok(Self::Set2),
+            "set3" | "3" => Ok(Self::Set3),
+            "set4" | "4" => Ok(Self::Set4),
+            "set5" | "5" => Ok(Self::Set5),
             other => Err(ParseError::Set(other.to_string())),
         }
     }
@@ -70,27 +76,34 @@ pub enum Background {
 }
 
 impl Background {
-    pub fn as_str(self) -> &'static str {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
-            Background::Bg1 => "bg1",
-            Background::Bg2 => "bg2",
-            Background::None => "none",
+            Self::Bg1 => "bg1",
+            Self::Bg2 => "bg2",
+            Self::None => "none",
         }
     }
 
-    pub fn upstream_param(self) -> Option<&'static str> {
+    #[must_use]
+    pub const fn upstream_param(self) -> Option<&'static str> {
         match self {
-            Background::Bg1 => Some("bg1"),
-            Background::Bg2 => Some("bg2"),
-            Background::None => None,
+            Self::Bg1 => Some("bg1"),
+            Self::Bg2 => Some("bg2"),
+            Self::None => None,
         }
     }
 
+    /// Parses a background code (`bg1`, `bg2`, `none` or empty).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError::Background`] for any other value.
     pub fn parse(value: &str) -> Result<Self, ParseError> {
         match value {
-            "bg1" => Ok(Background::Bg1),
-            "bg2" => Ok(Background::Bg2),
-            "none" | "" => Ok(Background::None),
+            "bg1" => Ok(Self::Bg1),
+            "bg2" => Ok(Self::Bg2),
+            "none" | "" => Ok(Self::None),
             other => Err(ParseError::Background(other.to_string())),
         }
     }
@@ -157,6 +170,12 @@ pub enum PreviewQueryError {
     Size { size: u32, min: u32, max: u32 },
 }
 
+/// Validates the live preview size range.
+///
+/// # Errors
+///
+/// Returns [`PreviewQueryError::Size`] when `size` is outside
+/// `PREVIEW_MIN_SIZE..=PREVIEW_MAX_SIZE`.
 pub fn validate_preview_size(size: u32) -> Result<u32, PreviewQueryError> {
     if (PREVIEW_MIN_SIZE..=PREVIEW_MAX_SIZE).contains(&size) {
         Ok(size)
@@ -169,6 +188,13 @@ pub fn validate_preview_size(size: u32) -> Result<u32, PreviewQueryError> {
     }
 }
 
+/// Validates a generation payload against the shared bounds.
+///
+/// # Errors
+///
+/// Returns [`ValidationError`] for an out-of-range count, unknown set or
+/// background, a size outside [`VALID_SIZES`], a seed longer than
+/// [`MAX_SEED_LEN`] characters, or a TTL outside `1..=MAX_TTL_DAYS`.
 pub fn validate_generate_request(
     req: &GenerateRequest,
     default_ttl_days: i64,
@@ -191,7 +217,7 @@ pub fn validate_generate_request(
         }
     }
 
-    let ttl_days = req.ttl_days.map(i64::from).unwrap_or(default_ttl_days);
+    let ttl_days = req.ttl_days.map_or(default_ttl_days, i64::from);
     if !(1..=MAX_TTL_DAYS).contains(&ttl_days) {
         return Err(ValidationError::TtlDays);
     }
@@ -208,10 +234,12 @@ pub fn validate_generate_request(
     })
 }
 
+#[must_use]
 pub fn random_base_seed() -> String {
     uuid::Uuid::now_v7().to_string()
 }
 
+#[must_use]
 pub fn derive_seed(base: &str, index: u32) -> String {
     let mut hasher = Sha256::new();
     hasher.update(base.as_bytes());
@@ -238,6 +266,7 @@ pub struct AvatarRecord {
 }
 
 impl AvatarRecord {
+    #[must_use]
     pub fn view(&self) -> AvatarView {
         AvatarView {
             id: self.id.clone(),
@@ -354,14 +383,14 @@ mod tests {
         assert!(validate_generate_request(&req, DEFAULT_TTL_DAYS).is_err());
 
         let mut req = base_request();
-        req.ttl_days = Some(MAX_TTL_DAYS as u32 + 1);
+        req.ttl_days = Some(u32::try_from(MAX_TTL_DAYS).unwrap() + 1);
         assert!(validate_generate_request(&req, DEFAULT_TTL_DAYS).is_err());
     }
 
     #[test]
     fn validate_keeps_the_ttl_ceiling_at_one_week() {
         let mut req = base_request();
-        req.ttl_days = Some(MAX_TTL_DAYS as u32);
+        req.ttl_days = Some(u32::try_from(MAX_TTL_DAYS).unwrap());
         let validated = validate_generate_request(&req, DEFAULT_TTL_DAYS).unwrap();
         assert_eq!(validated.ttl_days, 7);
 

@@ -1,11 +1,16 @@
 pub mod config;
+pub mod entity;
 pub mod handlers;
+pub mod migration;
 pub mod models;
 pub mod proxy;
 pub mod rate;
 pub mod security;
 pub mod store;
 pub mod upstream;
+
+#[cfg(test)]
+mod test_support;
 
 use crate::security::SecurityHeadersLayer;
 use axum::{
@@ -115,17 +120,16 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
-    use crate::store::Store;
+    use crate::config::{Config, DEFAULT_DATABASE_URL};
+    use crate::store::Limits;
     use std::path::PathBuf;
     use std::sync::Arc;
-    use tempfile::TempDir;
 
-    fn test_config(dir: &TempDir) -> Config {
+    fn test_config() -> Config {
         Config {
             port: 0,
-            data_dir: dir.path().to_path_buf(),
-            static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
+            database_url: DEFAULT_DATABASE_URL.to_string(),
+            static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
             robohash_base: "https://robohash.org".to_string(),
             default_ttl_days: 1,
             cleanup_interval_secs: 600,
@@ -140,12 +144,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn build_state_creates_expected_state() {
-        let dir = TempDir::new().unwrap();
-        let config = test_config(&dir);
-        let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-        let state = build_state(config.clone(), store.clone());
+    #[tokio::test]
+    async fn build_state_creates_expected_state() {
+        let db = crate::test_support::TestDb::new(Limits::default()).await;
+        let config = test_config();
+        let store = db.store();
+        let state = build_state(config, store.clone());
 
         assert_eq!(state.config.port, 0);
         assert_eq!(state.config.max_upstream_concurrency, 10);
@@ -155,16 +159,14 @@ mod tests {
         assert_eq!(state.config.preview_limit_per_minute, 240);
     }
 
-    #[test]
-    fn app_builds_router_with_all_routes() {
-        let dir = TempDir::new().unwrap();
-        let config = test_config(&dir);
-        let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-        let state = build_state(config, store);
+    #[tokio::test]
+    async fn app_builds_router_with_all_routes() {
+        let db = crate::test_support::TestDb::new(Limits::default()).await;
+        let state = build_state(test_config(), db.store());
         let router = app(state);
 
         // Router builds successfully - if it didn't, this would panic
-        assert!(!format!("{:?}", router).is_empty());
+        assert_ne!(format!("{router:?}"), "");
     }
 
     #[tokio::test]
@@ -172,6 +174,6 @@ mod tests {
         let client = build_client();
         // Client should have the expected timeout and user agent
         // We can't easily inspect these, but we verify it builds
-        assert!(!format!("{:?}", client).is_empty());
+        assert_ne!(format!("{client:?}"), "");
     }
 }

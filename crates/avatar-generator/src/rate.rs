@@ -15,10 +15,12 @@ pub struct RateLimiter {
 }
 
 impl RateLimiter {
+    #[must_use]
     pub fn new(limit: u32, window: Duration) -> Self {
         Self::new_with_max(limit, window, 10_000)
     }
 
+    #[must_use]
     pub fn new_with_max(limit: u32, window: Duration, max_buckets: usize) -> Self {
         Self {
             limit: limit.max(1),
@@ -28,6 +30,7 @@ impl RateLimiter {
         }
     }
 
+    #[must_use]
     pub fn per_minute(limit: u32) -> Self {
         Self::new_with_max(limit, Duration::from_secs(60), 10_000)
     }
@@ -40,16 +43,19 @@ impl RateLimiter {
     /// request, is what the limit protects: fifty avatars cost fifty.
     pub fn check_n(&self, key: &str, units: u32) -> bool {
         let now = Instant::now();
-        let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        let mut buckets = self
+            .buckets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         // Prune expired entries first: remove entries whose window has passed.
         // This is cheaper and more targeted than evicting the oldest entry
         // blindly, and it preserves counters for active keys.
         buckets.retain(|_, w| now.duration_since(w.started) < self.window);
 
-        // If the key is already present, we don't need to evict — just update
-        // its counter below. Only evict when the key is absent and we still
-        // need room under the max_buckets cap.
+        // If the key is already present, we just update its counter below.
+        // Only evict when the key is absent and we still need room under the
+        // max_buckets cap.
         let key_present = buckets.contains_key(key);
 
         if !key_present && buckets.len() >= self.max_buckets {
@@ -74,11 +80,12 @@ impl RateLimiter {
         });
 
         let wanted = units.max(1);
-        if window.count.saturating_add(wanted) > self.limit {
-            return false;
+        let allowed = window.count.saturating_add(wanted) <= self.limit;
+        if allowed {
+            window.count += wanted;
         }
-        window.count += wanted;
-        true
+        drop(buckets);
+        allowed
     }
 }
 
@@ -150,7 +157,7 @@ mod tests {
         // Simulate many distinct clients making requests.
         // With max_buckets=3, oldest entries should be evicted.
         for i in 0..10 {
-            limiter.check(&format!("key{}", i));
+            limiter.check(&format!("key{i}"));
         }
         // Verify we can still operate (no panic, bounded size)
         let _ = limiter.check("key_any");

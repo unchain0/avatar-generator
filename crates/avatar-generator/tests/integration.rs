@@ -1,17 +1,21 @@
+mod common;
+
 use avatar_generator::{
-    app, build_state, config::Config, models::AvatarOptions, models::AvatarRecord,
-    models::Background, models::RoboSet, store::Store, with_http_layers_and_timeout,
+    app, build_state, config::Config, config::DEFAULT_DATABASE_URL, models::AvatarOptions,
+    models::AvatarRecord, models::Background, models::RoboSet, store::Limits,
+    with_http_layers_and_timeout,
 };
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{header, HeaderMap, Request, StatusCode};
 use axum::Router;
 use chrono::{Duration as ChronoDuration, Utc};
+use common::TestDb;
 use http_body_util::BodyExt;
+use sea_orm::ConnectionTrait;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt;
 use wiremock::matchers::method;
@@ -25,11 +29,11 @@ fn peer() -> ConnectInfo<SocketAddr> {
     ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 51234)))
 }
 
-fn config(base_url: String, data_dir: PathBuf, rate_limit: u32) -> Config {
+fn config(base_url: String, rate_limit: u32) -> Config {
     Config {
         port: 0,
-        data_dir,
-        static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
+        database_url: DEFAULT_DATABASE_URL.to_string(),
+        static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
         robohash_base: base_url,
         default_ttl_days: 1,
         cleanup_interval_secs: 600,
@@ -44,7 +48,7 @@ fn config(base_url: String, data_dir: PathBuf, rate_limit: u32) -> Config {
     }
 }
 
-async fn harness(server: &MockServer, rate_limit: u32) -> (Router, TempDir) {
+async fn harness(server: &MockServer, rate_limit: u32) -> (Router, TestDb) {
     Mock::given(method("GET"))
         .respond_with(
             ResponseTemplate::new(200)
@@ -54,14 +58,12 @@ async fn harness(server: &MockServer, rate_limit: u32) -> (Router, TempDir) {
         .mount(server)
         .await;
 
-    let dir = TempDir::new().unwrap();
-    let settings = config(server.uri(), dir.path().to_path_buf(), rate_limit);
-    let store =
-        Arc::new(Store::with_limits(dir.path().to_path_buf(), settings.store_limits()).unwrap());
-    (app(build_state(settings, store)), dir)
+    let settings = config(server.uri(), rate_limit);
+    let db = TestDb::new(settings.store_limits()).await;
+    (app(build_state(settings, db.store())), db)
 }
 
-async fn harness_with(server: &MockServer, adjust: impl FnOnce(&mut Config)) -> (Router, TempDir) {
+async fn harness_with(server: &MockServer, adjust: impl FnOnce(&mut Config)) -> (Router, TestDb) {
     Mock::given(method("GET"))
         .respond_with(
             ResponseTemplate::new(200)
@@ -71,12 +73,10 @@ async fn harness_with(server: &MockServer, adjust: impl FnOnce(&mut Config)) -> 
         .mount(server)
         .await;
 
-    let dir = TempDir::new().unwrap();
-    let mut settings = config(server.uri(), dir.path().to_path_buf(), 100);
+    let mut settings = config(server.uri(), 100);
     adjust(&mut settings);
-    let store =
-        Arc::new(Store::with_limits(dir.path().to_path_buf(), settings.store_limits()).unwrap());
-    (app(build_state(settings, store)), dir)
+    let db = TestDb::new(settings.store_limits()).await;
+    (app(build_state(settings, db.store())), db)
 }
 
 async fn send(app: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
@@ -94,6 +94,8 @@ async fn send(app: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, V
 }
 
 fn json_request(method: &str, uri: &str, body: Value, cookie: Option<&str>) -> Request<Body> {
+    let payload = body.to_string();
+    drop(body);
     let mut builder = Request::builder()
         .method(method)
         .uri(uri)
@@ -102,17 +104,19 @@ fn json_request(method: &str, uri: &str, body: Value, cookie: Option<&str>) -> R
     if let Some(cookie) = cookie {
         builder = builder.header(header::COOKIE, cookie);
     }
-    builder.body(Body::from(body.to_string())).unwrap()
+    builder.body(Body::from(payload)).unwrap()
 }
 
 fn json_request_with_forwarded_for(uri: &str, body: Value, forwarded: &str) -> Request<Body> {
+    let payload = body.to_string();
+    drop(body);
     Request::builder()
         .method("POST")
         .uri(uri)
         .extension(peer())
         .header(header::CONTENT_TYPE, "application/json")
         .header("x-forwarded-for", forwarded)
-        .body(Body::from(body.to_string()))
+        .body(Body::from(payload))
         .unwrap()
 }
 
@@ -170,7 +174,7 @@ async fn healthz_returns_ok() {
 #[tokio::test]
 async fn generate_stores_and_serves_png() {
     let server = MockServer::start().await;
-    let (router, dir) = harness(&server, 100).await;
+    let (router, db) = harness(&server, 100).await;
 
     let body = json!({
         "count": 2,
@@ -197,7 +201,7 @@ async fn generate_stores_and_serves_png() {
     assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "image/png");
     assert_eq!(image, PNG);
 
-    assert!(dir.path().read_dir().unwrap().count() >= 2);
+    assert!(db.store().get(id).await.unwrap().is_some());
 }
 
 #[tokio::test]
@@ -396,12 +400,12 @@ async fn static_file_serves_js_and_css() {
         js_content_type.contains("javascript"),
         "JS content type: {js_content_type}"
     );
-    assert!(!body.is_empty());
+    assert_ne!(body, [] as [u8; 0]);
 
     let (status, headers, body) = send(&router, get("/static/style.css", None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "text/css");
-    assert!(!body.is_empty());
+    assert_ne!(body, [] as [u8; 0]);
 }
 
 #[tokio::test]
@@ -412,11 +416,11 @@ async fn static_file_serves_favicon_assets() {
     let (status, headers, body) = send(&router, get("/static/favicon.svg", None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "image/svg+xml");
-    assert!(!body.is_empty());
+    assert_ne!(body, [] as [u8; 0]);
 
     let (status, _, body) = send(&router, get("/static/favicon.ico", None)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!body.is_empty());
+    assert_ne!(body, [] as [u8; 0]);
 }
 
 #[tokio::test]
@@ -437,9 +441,8 @@ async fn generate_rejects_upstream_error() {
         .mount(&server)
         .await;
 
-    let dir = TempDir::new().unwrap();
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let state = build_state(config(server.uri(), dir.path().to_path_buf(), 100), store);
+    let db = TestDb::new(Limits::default()).await;
+    let state = build_state(config(server.uri(), 100), db.store());
     let router = app(state);
 
     let body = json!({"count": 1, "seed": "err", "set": "set1", "background": "none", "size": 100});
@@ -574,11 +577,10 @@ async fn index_defaults_to_pt_br_when_lang_cookie_missing() {
 #[tokio::test]
 async fn generate_respects_forwarded_header_from_a_trusted_proxy() {
     let server = MockServer::start().await;
-    let dir = TempDir::new().unwrap();
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let mut cfg = config(server.uri(), dir.path().to_path_buf(), 100);
+    let db = TestDb::new(Limits::default()).await;
+    let mut cfg = config(server.uri(), 100);
     cfg.trusted_proxies = parse_proxies("127.0.0.1/32");
-    let state = build_state(cfg, store);
+    let state = build_state(cfg, db.store());
     let router = app(state);
 
     // Mock upstream
@@ -711,9 +713,8 @@ async fn warm_previews_fills_the_cache_for_the_first_page() {
         )
         .mount(&server)
         .await;
-    let dir = TempDir::new().unwrap();
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let state = build_state(config(server.uri(), dir.path().to_path_buf(), 100), store);
+    let db = TestDb::new(Limits::default()).await;
+    let state = build_state(config(server.uri(), 100), db.store());
     let router = app(state.clone());
 
     avatar_generator::handlers::warm_previews(state).await;
@@ -735,12 +736,8 @@ async fn warm_previews_fills_the_cache_for_the_first_page() {
 
 #[tokio::test]
 async fn preview_reports_a_misconfigured_renderer() {
-    let dir = TempDir::new().unwrap();
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let state = build_state(
-        config("not a url".to_string(), dir.path().to_path_buf(), 100),
-        store,
-    );
+    let db = TestDb::new(Limits::default()).await;
+    let state = build_state(config("not a url".to_string(), 100), db.store());
     let router = app(state);
 
     let (status, _, _) = send(&router, get("/preview?set=set1&size=120", None)).await;
@@ -754,9 +751,8 @@ async fn preview_returns_bad_gateway_when_upstream_fails() {
         .respond_with(ResponseTemplate::new(525))
         .mount(&server)
         .await;
-    let dir = TempDir::new().unwrap();
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let state = build_state(config(server.uri(), dir.path().to_path_buf(), 100), store);
+    let db = TestDb::new(Limits::default()).await;
+    let state = build_state(config(server.uri(), 100), db.store());
     let router = app(state);
 
     let (status, _, _) = send(&router, get("/preview?set=set1&size=200", None)).await;
@@ -773,15 +769,6 @@ fn chmod(path: &std::path::Path, mode: u32) {
     let mut permissions = std::fs::metadata(path).unwrap().permissions();
     permissions.set_mode(mode);
     std::fs::set_permissions(path, permissions).unwrap();
-}
-
-fn first_png(dir: &std::path::Path) -> PathBuf {
-    std::fs::read_dir(dir)
-        .unwrap()
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| path.extension().is_some_and(|extension| extension == "png"))
-        .expect("generated png")
 }
 
 async fn generate_one(app: &Router) -> (String, String) {
@@ -803,12 +790,8 @@ async fn generate_one(app: &Router) -> (String, String) {
 
 #[tokio::test]
 async fn generate_rejects_a_misconfigured_renderer_base() {
-    let dir = TempDir::new().unwrap();
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let state = build_state(
-        config("not a url".to_string(), dir.path().to_path_buf(), 30),
-        store,
-    );
+    let db = TestDb::new(Limits::default()).await;
+    let state = build_state(config("not a url".to_string(), 30), db.store());
     let app = app(state);
 
     let (status, _, body) = send(
@@ -828,8 +811,26 @@ async fn generate_rejects_a_misconfigured_renderer_base() {
 #[tokio::test]
 async fn generate_reports_bad_gateway_when_storage_cannot_persist() {
     let server = MockServer::start().await;
-    let (app, dir) = harness(&server, 30).await;
-    chmod(dir.path(), 0o555);
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "image/png")
+                .set_body_bytes(PNG),
+        )
+        .mount(&server)
+        .await;
+    let db = TestDb::new(Limits::default()).await;
+    db.store()
+        .connection()
+        .execute_unprepared(
+            "CREATE FUNCTION fail_avatar_insert() RETURNS trigger AS $$ \
+             BEGIN RAISE EXCEPTION 'forced save failure'; END; $$ LANGUAGE plpgsql; \
+             CREATE TRIGGER fail_insert BEFORE INSERT ON avatars \
+             FOR EACH ROW EXECUTE FUNCTION fail_avatar_insert();",
+        )
+        .await
+        .unwrap();
+    let app = app(build_state(config(server.uri(), 30), db.store()));
 
     let (status, _, body) = send(
         &app,
@@ -841,52 +842,51 @@ async fn generate_reports_bad_gateway_when_storage_cannot_persist() {
         ),
     )
     .await;
-    chmod(dir.path(), 0o755);
 
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(String::from_utf8_lossy(&body).contains("no avatars"));
 }
 
 #[tokio::test]
-async fn avatar_and_download_report_read_failures() {
-    let server = MockServer::start().await;
-    let (app, dir) = harness(&server, 30).await;
-    let (cookie, id) = generate_one(&app).await;
-    let png = first_png(dir.path());
-    chmod(&png, 0o000);
+async fn database_failures_map_to_500() {
+    let db = TestDb::new(Limits::default()).await;
+    let store = db.store();
+    store.connection().close_by_ref().await.unwrap();
+    let app = app(build_state(
+        config("https://example.com".to_string(), 30),
+        store,
+    ));
+    let id = "00000000-0000-0000-0000-000000000000";
+    let cookie = "avatar_session_id=s";
 
-    let (avatar_status, _, _) = send(&app, get(&format!("/avatar/{id}"), Some(&cookie))).await;
-    let (download_status, _, _) = send(&app, get(&format!("/download/{id}"), Some(&cookie))).await;
+    let (index, _, _) = send(&app, get("/", Some(cookie))).await;
+    let (avatar, _, _) = send(&app, get(&format!("/avatar/{id}"), Some(cookie))).await;
+    let (download, _, _) = send(&app, get(&format!("/download/{id}"), Some(cookie))).await;
+    let (archive, _, _) = send(&app, get("/download-all", Some(cookie))).await;
+    let (delete, _, _) = send(&app, del(&format!("/avatar/{id}"), cookie)).await;
+    let (clear, _, _) = send(&app, post("/clear-all", cookie)).await;
 
-    chmod(&png, 0o644);
-    assert_eq!(avatar_status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(download_status, StatusCode::INTERNAL_SERVER_ERROR);
-}
-
-#[tokio::test]
-async fn clear_all_and_delete_report_persistence_failures() {
-    let server = MockServer::start().await;
-    let (app, dir) = harness(&server, 30).await;
-    let (cookie, id) = generate_one(&app).await;
-    chmod(dir.path(), 0o555);
-
-    let (clear_status, _, _) = send(&app, post("/clear-all", &cookie)).await;
-    let (delete_status, _, _) = send(&app, del(&format!("/avatar/{id}"), &cookie)).await;
-    chmod(dir.path(), 0o755);
-
-    assert_eq!(clear_status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(delete_status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(index, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(avatar, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(download, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(archive, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(delete, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(clear, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]
 async fn download_all_rejects_an_archive_over_the_limit() {
     let server = MockServer::start().await;
-    let (app, dir) = harness(&server, 30).await;
+    let (app, db) = harness(&server, 30).await;
     let (cookie, _) = generate_one(&app).await;
-    let png = first_png(dir.path());
-    let file = std::fs::OpenOptions::new().write(true).open(&png).unwrap();
-    file.set_len(100 * 1024 * 1024 + 1).unwrap();
-    drop(file);
+    db.store()
+        .connection()
+        .execute_unprepared(&format!(
+            "UPDATE avatars SET bytes = {}",
+            100 * 1024 * 1024 + 1
+        ))
+        .await
+        .unwrap();
 
     let (status, _, body) = send(&app, get("/download-all", Some(&cookie))).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
@@ -900,21 +900,16 @@ async fn static_files_report_read_failures_and_directories() {
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
 
-    let dir = TempDir::new().unwrap();
     let static_dir = TempDir::new().unwrap();
     let secret = static_dir.path().join("locked.js");
     std::fs::write(&secret, b"x").unwrap();
     chmod(&secret, 0o000);
     std::fs::create_dir(static_dir.path().join("folder")).unwrap();
 
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let mut settings = config(
-        "https://example.com".to_string(),
-        dir.path().to_path_buf(),
-        30,
-    );
+    let db = TestDb::new(Limits::default()).await;
+    let mut settings = config("https://example.com".to_string(), 30);
     settings.static_dir = static_dir.path().to_path_buf();
-    let app = app(build_state(settings, store));
+    let app = app(build_state(settings, db.store()));
 
     let (locked_status, _, _) = send(&app, get("/static/locked.js", None)).await;
     let (folder_status, _, _) = send(&app, get("/static/folder", None)).await;
@@ -969,11 +964,10 @@ async fn preview_reports_its_own_rate_limit() {
         .mount(&server)
         .await;
 
-    let dir = TempDir::new().unwrap();
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let mut settings = config(server.uri(), dir.path().to_path_buf(), 1000);
+    let db = TestDb::new(Limits::default()).await;
+    let mut settings = config(server.uri(), 1000);
     settings.preview_limit_per_minute = 1;
-    let app = app(build_state(settings, store));
+    let app = app(build_state(settings, db.store()));
 
     let (first, _, _) = send(
         &app,
@@ -1011,33 +1005,30 @@ async fn download_serves_the_png_as_an_attachment() {
 #[tokio::test]
 async fn download_all_reports_an_unreadable_avatar_instead_of_partial_zip() {
     let server = MockServer::start().await;
-    let (app, dir) = harness(&server, 30).await;
+    let (app, db) = harness(&server, 30).await;
     let (cookie, _id) = generate_one(&app).await;
-    let png = first_png(dir.path());
-    chmod(&png, 0o000);
+    db.store()
+        .connection()
+        .execute_unprepared("DELETE FROM avatar_images")
+        .await
+        .unwrap();
 
     let (status, _, _) = send(&app, get("/download-all", Some(&cookie))).await;
-    chmod(&png, 0o644);
 
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]
 async fn static_read_failures_stay_500_without_a_logging_subscriber() {
-    let dir = TempDir::new().unwrap();
     let static_dir = TempDir::new().unwrap();
     let locked = static_dir.path().join("locked.css");
     std::fs::write(&locked, b"x").unwrap();
     chmod(&locked, 0o000);
 
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let mut settings = config(
-        "https://example.com".to_string(),
-        dir.path().to_path_buf(),
-        30,
-    );
+    let db = TestDb::new(Limits::default()).await;
+    let mut settings = config("https://example.com".to_string(), 30);
     settings.static_dir = static_dir.path().to_path_buf();
-    let app = app(build_state(settings, store));
+    let app = app(build_state(settings, db.store()));
 
     let (status, _, _) = send(&app, get("/static/locked.css", None)).await;
     chmod(&locked, 0o644);
@@ -1048,14 +1039,10 @@ async fn static_read_failures_stay_500_without_a_logging_subscriber() {
 #[tokio::test]
 async fn static_requests_without_a_static_directory_are_not_found() {
     let dir = TempDir::new().unwrap();
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let mut settings = config(
-        "https://example.com".to_string(),
-        dir.path().to_path_buf(),
-        30,
-    );
+    let db = TestDb::new(Limits::default()).await;
+    let mut settings = config("https://example.com".to_string(), 30);
     settings.static_dir = dir.path().join("missing");
-    let app = app(build_state(settings, store));
+    let app = app(build_state(settings, db.store()));
 
     let (status, _, _) = send(&app, get("/static/app.js", None)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -1063,16 +1050,8 @@ async fn static_requests_without_a_static_directory_are_not_found() {
 
 #[tokio::test]
 async fn preview_reports_a_closed_renderer_slot() {
-    let dir = TempDir::new().unwrap();
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let state = build_state(
-        config(
-            "http://127.0.0.1:9".to_string(),
-            dir.path().to_path_buf(),
-            30,
-        ),
-        store,
-    );
+    let db = TestDb::new(Limits::default()).await;
+    let state = build_state(config("http://127.0.0.1:9".to_string(), 30), db.store());
     state.semaphore.close();
     let app = app(state);
 
@@ -1097,9 +1076,8 @@ async fn warm_previews_fills_every_first_page_key() {
         .expect(8)
         .mount(&server)
         .await;
-    let dir = TempDir::new().unwrap();
-    let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
-    let state = build_state(config(server.uri(), dir.path().to_path_buf(), 30), store);
+    let db = TestDb::new(Limits::default()).await;
+    let state = build_state(config(server.uri(), 30), db.store());
 
     avatar_generator::handlers::warm_previews(state.clone()).await;
     server.verify().await;
@@ -1199,11 +1177,9 @@ async fn download_all_refuses_while_another_archive_holds_the_slot() {
         )
         .mount(&server)
         .await;
-    let dir = TempDir::new().unwrap();
-    let settings = config(server.uri(), dir.path().to_path_buf(), 100);
-    let store =
-        Arc::new(Store::with_limits(dir.path().to_path_buf(), settings.store_limits()).unwrap());
-    let state = build_state(settings, store);
+    let db = TestDb::new(Limits::default()).await;
+    let settings = config(server.uri(), 100);
+    let state = build_state(settings, db.store());
     let app = app(state.clone());
     let (cookie, _) = generate_one(&app).await;
 
@@ -1220,10 +1196,9 @@ async fn download_all_refuses_while_another_archive_holds_the_slot() {
 #[tokio::test]
 async fn expired_avatars_are_not_served_listed_or_archived() {
     let server = MockServer::start().await;
-    let dir = TempDir::new().unwrap();
-    let settings = config(server.uri(), dir.path().to_path_buf(), 100);
-    let store =
-        Arc::new(Store::with_limits(dir.path().to_path_buf(), settings.store_limits()).unwrap());
+    let db = TestDb::new(Limits::default()).await;
+    let settings = config(server.uri(), 100);
+    let store = db.store();
     let expired = AvatarRecord {
         id: "018f0000-0000-7000-8000-000000000001".to_string(),
         seed: "expired".to_string(),
@@ -1238,7 +1213,7 @@ async fn expired_avatars_are_not_served_listed_or_archived() {
         bytes: 0,
     };
     let id = expired.id.clone();
-    store.save(expired, PNG).unwrap();
+    store.save(expired, PNG).await.unwrap();
     let app = app(build_state(settings, store));
     let cookie = "avatar_session_id=expired-session";
 
@@ -1352,9 +1327,10 @@ fn relative_luminance(hex: &str) -> f64 {
     let channel = |index: usize| {
         u8::from_str_radix(&hex[index..index + 2], 16).expect("two hex digits per channel")
     };
-    0.2126 * srgb_channel(channel(0))
-        + 0.7152 * srgb_channel(channel(2))
-        + 0.0722 * srgb_channel(channel(4))
+    0.0722f64.mul_add(
+        srgb_channel(channel(4)),
+        0.7152f64.mul_add(srgb_channel(channel(2)), 0.2126 * srgb_channel(channel(0))),
+    )
 }
 
 fn contrast_ratio(foreground: &str, background: &str) -> f64 {
@@ -1368,9 +1344,10 @@ fn contrast_ratio(foreground: &str, background: &str) -> f64 {
 
 #[test]
 fn field_border_token_meets_the_non_text_contrast_floor() {
-    let css =
-        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static/style.css"))
-            .expect("the stylesheet ships with the app");
+    let css = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static/style.css"),
+    )
+    .expect("the stylesheet ships with the app");
     let declaration = css
         .lines()
         .find(|line| line.trim_start().starts_with("--line-strong:"))
@@ -1425,9 +1402,13 @@ async fn another_session_cannot_read_or_download_a_foreign_avatar() {
 #[tokio::test]
 async fn a_lost_png_is_not_found_even_for_its_owner() {
     let server = MockServer::start().await;
-    let (app, dir) = harness(&server, 100).await;
+    let (app, db) = harness(&server, 100).await;
     let (cookie, id) = generate_one(&app).await;
-    std::fs::remove_file(dir.path().join(format!("{id}.png"))).unwrap();
+    db.store()
+        .connection()
+        .execute_unprepared("DELETE FROM avatar_images")
+        .await
+        .unwrap();
 
     let (avatar, _, _) = send(&app, get(&format!("/avatar/{id}"), Some(&cookie))).await;
     assert_eq!(avatar, StatusCode::NOT_FOUND);

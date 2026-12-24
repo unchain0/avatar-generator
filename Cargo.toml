@@ -1,38 +1,19 @@
 [workspace]
-members = ["leptos-slice"]
+members = ["crates/avatar-generator", "crates/avatar-leptos"]
+# The Cloudflare Worker is its own workspace (wasm32 + worker-build) and lives
+# in the same crates/ folder.
+exclude = ["crates/avatar-workers"]
+default-members = ["crates/avatar-generator"]
 resolver = "2"
 
-[package]
-name = "avatar-generator"
-version = "0.1.0"
-edition = "2021"
-rust-version = "1.88"
-
-[dependencies]
-axum = "0.8"
-tokio = { version = "1.54.1", features = ["full"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-thiserror = "2"
-chrono = { version = "0.4", features = ["serde"] }
-uuid = { version = "1", features = ["v7"] }
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tower = "0.5"
-tower-http = { version = "0.6", features = ["trace", "timeout"] }
-mime_guess = "2"
-hex = "0.4"
-sha2 = "0.10"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
-zip = { version = "9", default-features = false }
-avatar-leptos = { path = "leptos-slice", default-features = false, features = ["server"] }
-
-[dev-dependencies]
-tempfile = "3"
-wiremock = "0.6"
-tower = { version = "0.5", features = ["util"] }
-http-body-util = "0.1"
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+cargo = { level = "deny", priority = -1 }
+# Upstream dependency graphs (Leptos, Workers) pull duplicate versions that are
+# not selectable from this manifest; every other cargo lint is on.
+multiple_crate_versions = "allow"
 
 [profile.dev.package."*"]
 opt-level = 1

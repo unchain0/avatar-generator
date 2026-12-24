@@ -1,22 +1,26 @@
 //! The cargo-leptos bundle is optional: `/pkg` serves it with the right
 //! content types, and a missing bundle is a 404 so the SSR page still works.
 
-use avatar_generator::{app, build_state, config::Config, store::Store};
+mod common;
+
+use avatar_generator::{
+    app, build_state, config::Config, config::DEFAULT_DATABASE_URL, store::Limits,
+};
 use axum::{
     body::Body,
     http::{header, HeaderMap, Request, StatusCode},
 };
+use common::TestDb;
 use http_body_util::BodyExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use tempfile::TempDir;
 use tower::ServiceExt;
 
-fn config(data_dir: PathBuf) -> Config {
+fn config() -> Config {
     Config {
         port: 0,
-        data_dir,
-        static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
+        database_url: DEFAULT_DATABASE_URL.to_string(),
+        static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
         robohash_base: "https://robohash.org".to_string(),
         default_ttl_days: 1,
         cleanup_interval_secs: 600,
@@ -31,12 +35,8 @@ fn config(data_dir: PathBuf) -> Config {
     }
 }
 
-fn router(data_dir: &TempDir) -> axum::Router {
-    let settings = config(data_dir.path().to_path_buf());
-    let store = Arc::new(
-        Store::with_limits(data_dir.path().to_path_buf(), settings.store_limits()).unwrap(),
-    );
-    app(build_state(settings, store))
+fn router(db: &TestDb) -> axum::Router {
+    app(build_state(config(), db.store()))
 }
 
 async fn get(router: &axum::Router, uri: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
@@ -67,7 +67,7 @@ fn chmod(path: &Path, mode: u32) {
 
 #[tokio::test]
 async fn pkg_serves_the_bundle_and_misses_are_not_found() {
-    let dir = TempDir::new().unwrap();
+    let db = TestDb::new(Limits::default()).await;
     let site = TempDir::new().unwrap();
     let pkg = site.path().join("pkg");
     std::fs::create_dir(&pkg).unwrap();
@@ -80,7 +80,7 @@ async fn pkg_serves_the_bundle_and_misses_are_not_found() {
     std::fs::create_dir(pkg.join("folder")).unwrap();
 
     std::env::set_var("LEPTOS_SITE_ROOT", site.path());
-    let app = router(&dir);
+    let app = router(&db);
 
     let (status, headers, body) = get(&app, "/pkg/avatar-leptos.js").await;
     assert_eq!(status, StatusCode::OK);

@@ -25,6 +25,12 @@ pub enum CidrError {
 }
 
 impl Cidr {
+    /// Parses an IP address or CIDR block.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CidrError::Invalid`] when the address or prefix is malformed
+    /// or the prefix exceeds the address width.
     pub fn parse(value: &str) -> Result<Self, CidrError> {
         let invalid = || CidrError::Invalid {
             value: value.trim().to_string(),
@@ -46,6 +52,7 @@ impl Cidr {
         Ok(Self { base, prefix })
     }
 
+    #[must_use]
     pub fn contains(&self, address: IpAddr) -> bool {
         match (self.base, address) {
             (IpAddr::V4(network), IpAddr::V4(address)) => {
@@ -78,6 +85,10 @@ fn mask128(prefix: u8) -> u128 {
 }
 
 /// Comma-separated list; blanks are ignored so a trailing comma is not a boot failure.
+///
+/// # Errors
+///
+/// Returns [`CidrError::Invalid`] from the first malformed entry.
 pub fn parse_list(value: &str) -> Result<Vec<Cidr>, CidrError> {
     value
         .split(',')
@@ -89,13 +100,12 @@ pub fn parse_list(value: &str) -> Result<Vec<Cidr>, CidrError> {
 
 /// Reads `TRUSTED_PROXY_CIDRS`; a malformed list stops the process at boot
 /// instead of silently trusting nobody or (worse) everybody.
+#[must_use]
 pub fn from_env() -> Vec<Cidr> {
-    match std::env::var("TRUSTED_PROXY_CIDRS") {
-        Ok(value) => {
-            parse_list(&value).unwrap_or_else(|error| env_error("TRUSTED_PROXY_CIDRS", error))
-        }
-        Err(_) => Vec::new(),
-    }
+    std::env::var("TRUSTED_PROXY_CIDRS").map_or_else(
+        |_| Vec::new(),
+        |value| parse_list(&value).unwrap_or_else(|error| env_error("TRUSTED_PROXY_CIDRS", error)),
+    )
 }
 
 /// The address the limit is charged to.
@@ -103,6 +113,7 @@ pub fn from_env() -> Vec<Cidr> {
 /// Trusted peer: walk `X-Forwarded-For` from the right, skipping our own
 /// proxies, and take the first address they did not write. Untrusted peer: its
 /// own address, headers and all.
+#[must_use]
 pub fn client_ip(headers: &HeaderMap, peer: SocketAddr, trusted: &[Cidr]) -> IpAddr {
     if !trusted.iter().any(|network| network.contains(peer.ip())) {
         return peer.ip();
@@ -117,13 +128,12 @@ pub fn client_ip(headers: &HeaderMap, peer: SocketAddr, trusted: &[Cidr]) -> IpA
 /// peer that the transport reported still wins; without one, the forwarded
 /// chain decides and an unknown address falls back to the unspecified address,
 /// which is one shared bucket rather than a forged identity.
+#[must_use]
 pub fn client_ip_opt(headers: &HeaderMap, peer: Option<SocketAddr>, trusted: &[Cidr]) -> IpAddr {
-    match peer {
-        Some(peer) => client_ip(headers, peer, trusted),
-        None => {
-            forwarded_ip(headers, trusted).unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
-        }
-    }
+    peer.map_or_else(
+        || forwarded_ip(headers, trusted).unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+        |peer| client_ip(headers, peer, trusted),
+    )
 }
 
 /// The client the forwarding chain names, if any hop can be trusted.

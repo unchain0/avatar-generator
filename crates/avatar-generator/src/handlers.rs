@@ -3,7 +3,7 @@ use crate::models::{
     AvatarRecord, AvatarView, Background, GenerateRequest, GenerateResponse, PreviewQueryError,
     RoboSet, PREVIEW_DEFAULT_SIZE,
 };
-use crate::upstream::{avatar_url, fetch_avatar};
+use crate::upstream::{avatar_url, fetch_avatar, UpstreamError};
 use crate::AppState;
 use avatar_leptos::{IndexProps, Lang};
 use axum::{
@@ -15,7 +15,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
     Json,
 };
-use chrono::{Duration as ChronoDuration, Utc};
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use std::io::{Cursor, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -56,14 +56,6 @@ fn session_cookie(session: &str) -> HeaderValue {
 /// Reads are scoped to the session that owns the record. A different owner
 /// gets the same 404 as a missing record, so the answer never confirms that
 /// the id exists.
-fn owns(state: &AppState, headers: &HeaderMap, id: &str) -> bool {
-    let session = session_id(headers);
-    state
-        .store
-        .get(id)
-        .is_some_and(|record| record.session_id == session)
-}
-
 fn safe_join(base: &Path, rel: &str) -> Option<PathBuf> {
     let candidate = base.join(rel);
     let canonical_base = base.canonicalize().ok()?;
@@ -75,7 +67,7 @@ pub async fn healthz() -> &'static str {
     "ok"
 }
 
-/// Fatia 0: página estática renderizada por Leptos SSR.
+/// Leptos migration slice page: static document rendered by Leptos SSR.
 pub async fn leptos_page() -> Html<String> {
     Html(avatar_leptos::page_html())
 }
@@ -84,12 +76,14 @@ pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Respons
     let session = session_id(&headers);
     let current_lang = lang(&headers);
 
-    let avatars: Vec<AvatarView> = state
-        .store
-        .list_session(&session)
-        .iter()
-        .map(AvatarRecord::view)
-        .collect();
+    let records = match state.store.list_session(&session).await {
+        Ok(records) => records,
+        Err(error) => {
+            error!("failed to list session {session}: {error}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response();
+        }
+    };
+    let avatars: Vec<AvatarView> = records.iter().map(AvatarRecord::view).collect();
 
     let body = avatar_leptos::index_html(IndexProps {
         lang: current_lang.code().to_string(),
@@ -113,10 +107,107 @@ pub struct GenerateFailure {
     pub message: String,
 }
 
+/// Releases the session capacity that a generation run did not consume.
+struct ReservationGuard {
+    session: String,
+    remaining: usize,
+    store: std::sync::Arc<crate::store::Store>,
+}
+
+impl Drop for ReservationGuard {
+    fn drop(&mut self) {
+        self.store
+            .release_reservation(&self.session, self.remaining);
+    }
+}
+
+type FetchedAvatar = (u32, String, Result<Vec<u8>, UpstreamError>);
+
+/// Renders every avatar of a batch against the upstream, bounded by the
+/// semaphore, and keeps the task order for the response.
+async fn fetch_batch(
+    state: &AppState,
+    base_seed: &str,
+    options: AvatarOptions,
+    count: u32,
+) -> Result<Vec<FetchedAvatar>, GenerateFailure> {
+    let mut tasks = Vec::new();
+    for index in 0..count {
+        let seed = derive_seed(base_seed, index);
+        let url = avatar_url(&state.config.robohash_base, &seed, &options).map_err(|e| {
+            error!("invalid ROBOHASH_BASE_URL: {e}");
+            GenerateFailure {
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                message: "avatar renderer misconfigured".to_owned(),
+            }
+        })?;
+        let client = state.client.clone();
+        let semaphore = state.semaphore.clone();
+        tasks.push(async move {
+            let _permit = semaphore.acquire_owned().await;
+            let result = fetch_avatar(&client, &url).await;
+            (index, seed, result)
+        });
+    }
+    Ok(futures_util::future::join_all(tasks).await)
+}
+
+/// Saves the fetched avatars and reports the stored views in request order.
+async fn store_batch(
+    state: &AppState,
+    session: &str,
+    options: AvatarOptions,
+    expires_at: DateTime<Utc>,
+    guard: &mut ReservationGuard,
+    fetched: Vec<FetchedAvatar>,
+) -> Result<Vec<(u32, AvatarView)>, GenerateFailure> {
+    let mut results = Vec::new();
+    for (index, seed, result) in fetched {
+        match result {
+            Ok(bytes) => {
+                let record = AvatarRecord {
+                    id: Uuid::now_v7().to_string(),
+                    seed,
+                    options,
+                    created_at: Utc::now(),
+                    expires_at,
+                    session_id: session.to_owned(),
+                    bytes: 0,
+                };
+                let view = record.view();
+                match state.store.save(record, &bytes).await {
+                    Ok(()) => {
+                        guard.remaining = guard.remaining.saturating_sub(1);
+                        state.store.release_reservation(session, 1);
+                        results.push((index, view));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {
+                        warn!(session = %session, "storage quota refused the avatar");
+                        return Err(GenerateFailure {
+                            status: StatusCode::INSUFFICIENT_STORAGE,
+                            message: e.to_string(),
+                        });
+                    }
+                    Err(e) => error!("failed to persist avatar: {e}"),
+                }
+            }
+            Err(e) => warn!("avatar {index} ({seed}) failed: {e}"),
+        }
+    }
+    Ok(results)
+}
+
 /// One generation run: validation, quotas, the upstream fetch and the store.
 ///
 /// `POST /generate` and the Leptos server function both call this, so the
 /// rules and the error messages cannot diverge between the two surfaces.
+///
+/// # Errors
+///
+/// Returns [`GenerateFailure`] with the HTTP status and message when the
+/// request is invalid (400), the rate or session budget is exhausted
+/// (429 or 507), the renderer URL is misconfigured (500), or no avatar could
+/// be generated (502).
 pub async fn generate_avatars(
     state: &AppState,
     session: &str,
@@ -141,7 +232,7 @@ pub async fn generate_avatars(
         });
     }
 
-    if let Err(e) = state.store.can_admit(validated.count as usize) {
+    if let Err(e) = state.store.can_admit(validated.count as usize).await {
         warn!(session = %session, requested = validated.count, "storage quota refused");
         return Err(GenerateFailure {
             status: StatusCode::INSUFFICIENT_STORAGE,
@@ -152,23 +243,12 @@ pub async fn generate_avatars(
     if let Err(e) = state
         .store
         .reserve_capacity(session, validated.count as usize)
+        .await
     {
         return Err(GenerateFailure {
             status: StatusCode::TOO_MANY_REQUESTS,
             message: e.to_string(),
         });
-    }
-
-    struct ReservationGuard {
-        session: String,
-        remaining: usize,
-        store: std::sync::Arc<crate::store::Store>,
-    }
-    impl Drop for ReservationGuard {
-        fn drop(&mut self) {
-            self.store
-                .release_reservation(&self.session, self.remaining);
-        }
     }
 
     let mut guard = ReservationGuard {
@@ -179,70 +259,14 @@ pub async fn generate_avatars(
 
     let base_seed = validated.seed.clone().unwrap_or_else(random_base_seed);
     let options = validated.options;
-
     let expires_at = Utc::now() + ChronoDuration::days(validated.ttl_days);
-    let mut results: Vec<(usize, AvatarView)> = Vec::new();
-
-    let mut tasks = Vec::new();
-    for index in 0..validated.count {
-        let seed = derive_seed(&base_seed, index);
-        let url = match avatar_url(&state.config.robohash_base, &seed, &options) {
-            Ok(url) => url,
-            Err(e) => {
-                error!("invalid ROBOHASH_BASE_URL: {e}");
-                return Err(GenerateFailure {
-                    status: StatusCode::INTERNAL_SERVER_ERROR,
-                    message: "avatar renderer misconfigured".to_owned(),
-                });
-            }
-        };
-        let client = state.client.clone();
-        let semaphore = state.semaphore.clone();
-        tasks.push(async move {
-            let _permit = semaphore.acquire_owned().await;
-            let result = fetch_avatar(&client, &url).await;
-            (index, seed, result)
-        });
-    }
-
-    for (index, seed, result) in futures_util::future::join_all(tasks).await {
-        match result {
-            Ok(bytes) => {
-                let record = AvatarRecord {
-                    id: Uuid::now_v7().to_string(),
-                    seed,
-                    options,
-                    created_at: Utc::now(),
-                    expires_at,
-                    session_id: session.to_owned(),
-                    bytes: 0,
-                };
-                let view = record.view();
-                match state.store.save(record, &bytes) {
-                    Ok(()) => {
-                        guard.remaining = guard.remaining.saturating_sub(1);
-                        state.store.release_reservation(session, 1);
-                        results.push((index as usize, view));
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {
-                        warn!(session = %session, "storage quota refused the avatar");
-                        return Err(GenerateFailure {
-                            status: StatusCode::INSUFFICIENT_STORAGE,
-                            message: e.to_string(),
-                        });
-                    }
-                    Err(e) => error!("failed to persist avatar: {e}"),
-                }
-            }
-            Err(e) => warn!("avatar {index} ({seed}) failed: {e}"),
-        }
-    }
-
+    let fetched = fetch_batch(state, &base_seed, options, validated.count).await?;
+    let mut results = store_batch(state, session, options, expires_at, &mut guard, fetched).await?;
     results.sort_by_key(|(index, _)| *index);
-
-    let avatars = results.into_iter().map(|(_, v)| v).collect::<Vec<_>>();
-
-    let _guard = guard;
+    let avatars = results
+        .into_iter()
+        .map(|(_, view)| view)
+        .collect::<Vec<_>>();
 
     if avatars.is_empty() {
         return Err(GenerateFailure {
@@ -342,6 +366,7 @@ impl Default for PreviewCache {
 }
 
 impl PreviewCache {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             entries: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -351,7 +376,9 @@ impl PreviewCache {
     fn get(&self, key: &(String, u32)) -> Option<Vec<u8>> {
         let entries = self.entries.lock().ok()?;
         let (created, bytes) = entries.get(key)?;
-        (created.elapsed() < PREVIEW_CACHE_TTL).then(|| bytes.clone())
+        let result = (created.elapsed() < PREVIEW_CACHE_TTL).then(|| bytes.clone());
+        drop(entries);
+        result
     }
 
     fn put(&self, key: (String, u32), bytes: Vec<u8>) {
@@ -529,7 +556,7 @@ pub async fn get_avatar(
     AxumPath(id): AxumPath<String>,
 ) -> Response {
     let session = session_id(&headers);
-    match state.store.read_owned_image(&id, &session) {
+    match state.store.read_owned_image(&id, &session).await {
         Ok(Some(bytes)) => ([(CONTENT_TYPE, "image/png")], bytes).into_response(),
         Ok(None) => (StatusCode::NOT_FOUND, "avatar not found").into_response(),
         Err(e) => {
@@ -545,7 +572,7 @@ pub async fn download(
     AxumPath(id): AxumPath<String>,
 ) -> Response {
     let session = session_id(&headers);
-    match state.store.read_owned_image(&id, &session) {
+    match state.store.read_owned_image(&id, &session).await {
         Ok(Some(bytes)) => (
             [
                 (CONTENT_TYPE, "image/png".to_string()),
@@ -570,20 +597,20 @@ pub async fn delete_avatar(
     headers: HeaderMap,
     AxumPath(id): AxumPath<String>,
 ) -> Response {
-    if !owns(&state, &headers, &id) {
-        return (StatusCode::NOT_FOUND, "avatar not found").into_response();
-    }
-
-    if state.store.delete(&id) {
-        Json(serde_json::json!({ "success": true })).into_response()
-    } else {
-        (StatusCode::INTERNAL_SERVER_ERROR, "failed to delete avatar").into_response()
+    let session = session_id(&headers);
+    match state.store.delete_owned(&id, &session).await {
+        Ok(true) => Json(serde_json::json!({ "success": true })).into_response(),
+        Ok(false) => (StatusCode::NOT_FOUND, "avatar not found").into_response(),
+        Err(error) => {
+            error!("failed to delete avatar {id}: {error}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "failed to delete avatar").into_response()
+        }
     }
 }
 
 pub async fn clear_all(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let session = session_id(&headers);
-    match state.store.clear_session(&session) {
+    match state.store.clear_session(&session).await {
         Ok(count) => Json(serde_json::json!({ "success": true, "removed": count })).into_response(),
         Err(e) => {
             error!("failed to clear session {session}: {e}");
@@ -592,19 +619,37 @@ pub async fn clear_all(State(state): State<AppState>, headers: HeaderMap) -> Res
     }
 }
 
-fn build_archive(entries: &[(String, PathBuf)]) -> std::io::Result<Vec<u8>> {
+fn build_archive(entries: &[(String, Vec<u8>)]) -> std::io::Result<Vec<u8>> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    for (id, path) in entries {
-        let bytes = std::fs::read(path)?;
+    for (id, bytes) in entries {
         zip.start_file(format!("{id}.png"), options)
             .map_err(std::io::Error::other)?;
-        zip.write_all(&bytes)
-            .expect("writing to an in-memory cursor cannot fail");
+        zip.write_all(bytes)?;
     }
     zip.finish()
-        .map(|cursor| cursor.into_inner())
+        .map(std::io::Cursor::into_inner)
         .map_err(std::io::Error::other)
+}
+
+fn archive_response(entries: &[(String, Vec<u8>)]) -> Response {
+    match build_archive(entries) {
+        Ok(data) => (
+            [
+                (CONTENT_TYPE, "application/zip".to_string()),
+                (
+                    CONTENT_DISPOSITION,
+                    "attachment; filename=\"avatars.zip\"".to_string(),
+                ),
+            ],
+            data,
+        )
+            .into_response(),
+        Err(error) => {
+            error!("failed to build archive: {error}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response()
+        }
+    }
 }
 
 pub async fn download_all(
@@ -613,7 +658,13 @@ pub async fn download_all(
     headers: HeaderMap,
 ) -> Response {
     let session = session_id(&headers);
-    let records = state.store.list_session(&session);
+    let records = match state.store.list_session(&session).await {
+        Ok(records) => records,
+        Err(error) => {
+            error!("failed to list session {session}: {error}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response();
+        }
+    };
     if records.is_empty() {
         return (StatusCode::NOT_FOUND, "no avatars in this session").into_response();
     }
@@ -638,22 +689,8 @@ pub async fn download_all(
             .into_response();
     };
 
-    let ids_and_paths: Vec<(String, PathBuf)> = records
-        .iter()
-        .map(|record| {
-            let path = state
-                .store
-                .image_path(&record.id)
-                .expect("stored records hold a valid id");
-            (record.id.clone(), path)
-        })
-        .collect();
-    let total_size: u64 = ids_and_paths
-        .iter()
-        .filter_map(|(_, path)| std::fs::metadata(path).ok())
-        .map(|metadata| metadata.len())
-        .sum();
-    if total_size > crate::models::MAX_ARCHIVE_BYTES as u64 {
+    let total_size: u64 = records.iter().map(|record| record.bytes).sum();
+    if total_size > u64::try_from(crate::models::MAX_ARCHIVE_BYTES).unwrap_or(u64::MAX) {
         return (
             StatusCode::PAYLOAD_TOO_LARGE,
             Json(serde_json::json!({ "error": "archive too large" })),
@@ -661,27 +698,14 @@ pub async fn download_all(
             .into_response();
     }
 
-    // Archives are capped at MAX_ARCHIVE_BYTES, so the copy is bounded and
-    // small enough to build on this thread instead of bouncing to the pool.
-    let data = match build_archive(&ids_and_paths) {
-        Ok(data) => data,
-        Err(e) => {
-            error!("failed to build archive: {e}");
+    let entries = match state.store.read_session_images(&records).await {
+        Ok(entries) => entries,
+        Err(error) => {
+            error!("failed to read session images: {error}");
             return (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response();
         }
     };
-
-    (
-        [
-            (CONTENT_TYPE, "application/zip".to_string()),
-            (
-                CONTENT_DISPOSITION,
-                "attachment; filename=\"avatars.zip\"".to_string(),
-            ),
-        ],
-        data,
-    )
-        .into_response()
+    archive_response(&entries)
 }
 
 pub async fn static_file(
@@ -851,7 +875,8 @@ mod tests {
     #[test]
     fn preview_cache_stays_bounded() {
         let cache = PreviewCache::new();
-        for size in 16..16 + PREVIEW_CACHE_CAPACITY as u32 + 1 {
+        let capacity = u32::try_from(PREVIEW_CACHE_CAPACITY).unwrap();
+        for size in 16..=16 + capacity {
             cache.put(preview_key(size), vec![0; 4]);
         }
         let len = cache.entries.lock().unwrap().len();
@@ -872,12 +897,11 @@ mod extra_tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    fn state(dir: &std::path::Path, base: &str) -> AppState {
-        let store = Arc::new(Store::new(dir.to_path_buf()).unwrap());
+    fn state(store: Arc<Store>, base: &str) -> AppState {
         let config = Config {
             port: 0,
-            data_dir: dir.to_path_buf(),
-            static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
+            database_url: crate::config::DEFAULT_DATABASE_URL.to_string(),
+            static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
             robohash_base: base.to_string(),
             default_ttl_days: 1,
             cleanup_interval_secs: 600,
@@ -910,8 +934,8 @@ mod extra_tests {
 
     #[tokio::test]
     async fn render_preview_returns_a_cached_render_without_the_network() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let state = state(dir.path(), "http://127.0.0.1:9");
+        let db = crate::test_support::TestDb::new(crate::store::Limits::default()).await;
+        let state = state(db.store.clone(), "http://127.0.0.1:9");
         state
             .preview_cache
             .put(("set1-none".to_string(), 80), vec![9, 9]);
@@ -925,8 +949,8 @@ mod extra_tests {
 
     #[tokio::test]
     async fn warm_key_gives_up_after_its_attempts() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let state = state(dir.path(), "not a url");
+        let db = crate::test_support::TestDb::new(crate::store::Limits::default()).await;
+        let state = state(db.store.clone(), "not a url");
         warm_key(&state, RoboSet::Set1, Background::None, 80, 1).await;
         assert!(state
             .preview_cache
@@ -954,22 +978,18 @@ mod failure_tests {
     }
 
     #[test]
-    fn archive_rejects_a_path_that_is_not_a_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let entry = vec![(
-            "00000000-0000-0000-0000-000000000000".to_string(),
-            dir.path().to_path_buf(),
-        )];
+    fn archive_rejects_a_name_the_zip_format_cannot_store() {
+        let entry = vec![("a".repeat(70_000), b"png".to_vec())];
         assert!(build_archive(&entry).is_err());
     }
 
     #[test]
-    fn archive_rejects_a_name_the_zip_format_cannot_store() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("x.png");
-        std::fs::write(&file, b"png").unwrap();
-        let entry = vec![("a".repeat(70_000), file)];
-        assert!(build_archive(&entry).is_err());
+    fn archive_response_maps_zip_errors_to_500() {
+        let response = &[("a".repeat(70_000), b"png".to_vec())];
+        assert_eq!(
+            archive_response(response).status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 }
 
@@ -977,19 +997,17 @@ mod failure_tests {
 mod warm_failure_tests {
     use super::*;
     use crate::config::Config;
-    use crate::store::Store;
     use std::path::PathBuf;
-    use std::sync::Arc;
 
     #[tokio::test]
     async fn warm_key_retries_before_giving_up() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(Store::new(dir.path().to_path_buf()).unwrap());
+        let db = crate::test_support::TestDb::new(crate::store::Limits::default()).await;
+        let store = db.store.clone();
         let state = crate::build_state(
             Config {
                 port: 0,
-                data_dir: dir.path().to_path_buf(),
-                static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
+                database_url: crate::config::DEFAULT_DATABASE_URL.to_string(),
+                static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
                 robohash_base: "not a url".to_string(),
                 default_ttl_days: 1,
                 cleanup_interval_secs: 600,

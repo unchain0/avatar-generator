@@ -1,21 +1,25 @@
 //! The index form's server function: the same generation core as `/generate`.
 
-use avatar_generator::{app, build_state, config::Config, store::Store};
+mod common;
+
+use avatar_generator::{
+    app, build_state, config::Config, config::DEFAULT_DATABASE_URL, store::Limits,
+};
 use axum::{
     body::Body,
     http::{header, HeaderMap, Request, StatusCode},
     Router,
 };
+use common::TestDb;
 use http_body_util::BodyExt;
 use std::net::SocketAddr;
-use std::{path::PathBuf, sync::Arc};
-use tempfile::TempDir;
+use std::path::PathBuf;
 use tower::ServiceExt;
 use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nfake";
 
-async fn router(server: &MockServer, dir: &TempDir, rate_limit: u32) -> Router {
+async fn router(server: &MockServer, db: &TestDb, rate_limit: u32) -> Router {
     Mock::given(method("GET"))
         .respond_with(
             ResponseTemplate::new(200)
@@ -26,8 +30,8 @@ async fn router(server: &MockServer, dir: &TempDir, rate_limit: u32) -> Router {
         .await;
     let config = Config {
         port: 0,
-        data_dir: dir.path().to_path_buf(),
-        static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("static"),
+        database_url: DEFAULT_DATABASE_URL.to_string(),
+        static_dir: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"),
         robohash_base: server.uri(),
         default_ttl_days: 1,
         cleanup_interval_secs: 600,
@@ -40,9 +44,7 @@ async fn router(server: &MockServer, dir: &TempDir, rate_limit: u32) -> Router {
         archive_concurrency: 1,
         trusted_proxies: Vec::new(),
     };
-    let store =
-        Arc::new(Store::with_limits(dir.path().to_path_buf(), config.store_limits()).unwrap());
-    app(build_state(config, store))
+    app(build_state(config, db.store()))
 }
 
 async fn send(router: &Router, request: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
@@ -111,8 +113,8 @@ async fn generate_with_peer(
 #[tokio::test]
 async fn the_server_function_stores_the_avatars_for_the_session() {
     let server = MockServer::start().await;
-    let dir = TempDir::new().unwrap();
-    let router = router(&server, &dir, 100).await;
+    let db = TestDb::new(Limits::default()).await;
+    let router = router(&server, &db, 100).await;
     let cookie = session(&router).await;
 
     let (status, body) = generate(
@@ -152,8 +154,8 @@ async fn the_server_function_stores_the_avatars_for_the_session() {
 #[tokio::test]
 async fn the_server_function_charges_the_connection_peer_the_transport_reports() {
     let server = MockServer::start().await;
-    let dir = TempDir::new().unwrap();
-    let router = router(&server, &dir, 100).await;
+    let db = TestDb::new(Limits::default()).await;
+    let router = router(&server, &db, 100).await;
     let cookie = session(&router).await;
     let peer = SocketAddr::from(([203, 0, 113, 9], 51234));
 
@@ -172,8 +174,8 @@ async fn the_server_function_charges_the_connection_peer_the_transport_reports()
 #[tokio::test]
 async fn the_server_function_rejects_the_same_requests_as_the_json_endpoint() {
     let server = MockServer::start().await;
-    let dir = TempDir::new().unwrap();
-    let router = router(&server, &dir, 100).await;
+    let db = TestDb::new(Limits::default()).await;
+    let router = router(&server, &db, 100).await;
     let cookie = session(&router).await;
 
     let (status, body) = generate(
@@ -197,8 +199,8 @@ async fn the_server_function_rejects_the_same_requests_as_the_json_endpoint() {
 #[tokio::test]
 async fn the_server_function_charges_the_same_budget_as_the_json_endpoint() {
     let server = MockServer::start().await;
-    let dir = TempDir::new().unwrap();
-    let router = router(&server, &dir, 1).await;
+    let db = TestDb::new(Limits::default()).await;
+    let router = router(&server, &db, 1).await;
     let cookie = session(&router).await;
 
     let payload =
@@ -212,8 +214,8 @@ async fn the_server_function_charges_the_same_budget_as_the_json_endpoint() {
 #[tokio::test]
 async fn the_server_function_uses_a_reported_peer_for_its_rate_limit_bucket() {
     let server = MockServer::start().await;
-    let dir = TempDir::new().unwrap();
-    let router = router(&server, &dir, 1).await;
+    let db = TestDb::new(Limits::default()).await;
+    let router = router(&server, &db, 1).await;
     let cookie = session(&router).await;
     let payload =
         r#"{"count":1,"seed":"one","set":"set1","background":"none","size":100,"ttl_days":1}"#;
@@ -234,8 +236,8 @@ async fn the_server_function_uses_a_reported_peer_for_its_rate_limit_bucket() {
 #[tokio::test]
 async fn unknown_server_functions_are_not_served() {
     let server = MockServer::start().await;
-    let dir = TempDir::new().unwrap();
-    let router = router(&server, &dir, 100).await;
+    let db = TestDb::new(Limits::default()).await;
+    let router = router(&server, &db, 100).await;
     let request = Request::builder()
         .method("POST")
         .uri("/__leptos/api/unknown")

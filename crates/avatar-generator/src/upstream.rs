@@ -19,14 +19,14 @@ pub enum UpstreamError {
 impl std::fmt::Display for UpstreamError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            UpstreamError::Request(msg) => write!(f, "request failed: {msg}"),
-            UpstreamError::Status(code) => write!(f, "upstream returned status {code}"),
-            UpstreamError::Empty => write!(f, "upstream returned an empty body"),
-            UpstreamError::TooLarge => {
+            Self::Request(msg) => write!(f, "request failed: {msg}"),
+            Self::Status(code) => write!(f, "upstream returned status {code}"),
+            Self::Empty => write!(f, "upstream returned an empty body"),
+            Self::TooLarge => {
                 write!(f, "upstream response exceeded {MAX_AVATAR_BYTES} bytes")
             }
-            UpstreamError::NotAnImage => write!(f, "upstream body was not a PNG image"),
-            UpstreamError::InvalidBase(msg) => write!(f, "invalid upstream base url: {msg}"),
+            Self::NotAnImage => write!(f, "upstream body was not a PNG image"),
+            Self::InvalidBase(msg) => write!(f, "invalid upstream base url: {msg}"),
         }
     }
 }
@@ -35,6 +35,11 @@ impl std::error::Error for UpstreamError {}
 
 /// Builds the renderer URL from parsed parts. The seed is pushed as a path
 /// segment, so it is percent-encoded instead of being concatenated raw.
+///
+/// # Errors
+///
+/// Returns [`UpstreamError::InvalidBase`] when `base` is not an absolute URL
+/// or cannot carry path segments.
 pub fn avatar_url(
     base: &str,
     seed: &str,
@@ -43,7 +48,7 @@ pub fn avatar_url(
     let mut url =
         reqwest::Url::parse(base).map_err(|e| UpstreamError::InvalidBase(e.to_string()))?;
     url.path_segments_mut()
-        .map_err(|_| UpstreamError::InvalidBase(format!("{base} cannot have a path")))?
+        .map_err(|()| UpstreamError::InvalidBase(format!("{base} cannot have a path")))?
         .pop_if_empty()
         .push(seed);
     let size = format!("{}x{}", options.size, options.size);
@@ -69,6 +74,13 @@ fn validate_image(bytes: &[u8]) -> Result<(), UpstreamError> {
     Ok(())
 }
 
+/// Fetches one rendered avatar and validates it as a bounded PNG.
+///
+/// # Errors
+///
+/// Returns [`UpstreamError`] for a transport failure, a non-success status, a
+/// content type other than `image/png`, an oversized body, or a body without a
+/// PNG signature.
 pub async fn fetch_avatar(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, UpstreamError> {
     let response = client
         .get(url)

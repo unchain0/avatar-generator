@@ -342,11 +342,28 @@ fn find_browser() -> Result<PathBuf> {
             bail!("{key} points to a missing browser: {}", path.display());
         }
     }
+    let names = [
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "google-chrome-stable",
+    ];
+    if let Some(path) = std::env::var_os("PATH") {
+        for directory in std::env::split_paths(&path) {
+            for name in names {
+                let candidate = directory.join(name);
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
     for candidate in [
         "/usr/bin/chromium",
         "/usr/bin/chromium-browser",
         "/usr/bin/google-chrome",
         "/usr/bin/google-chrome-stable",
+        "/opt/google/chrome/google-chrome",
     ] {
         let path = PathBuf::from(candidate);
         if path.is_file() {

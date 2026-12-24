@@ -921,8 +921,16 @@ fn client_ip(headers: &Headers) -> String {
 
 fn failure(error: &AppError) -> Result<Response> {
     let mut response = Response::from_json(&error.json_value())?.with_status(error.status());
-    if matches!(error, AppError::StorageUnavailable) {
-        response.headers_mut().set("Retry-After", "1")?;
+    let retry_after = match error {
+        AppError::StorageUnavailable => Some("1"),
+        AppError::RateLimited
+        | AppError::ArchiveRateLimited
+        | AppError::BudgetExceeded { .. }
+        | AppError::ArchiveOverCap { .. } => Some("60"),
+        _ => None,
+    };
+    if let Some(seconds) = retry_after {
+        response.headers_mut().set("Retry-After", seconds)?;
     }
     Ok(response)
 }

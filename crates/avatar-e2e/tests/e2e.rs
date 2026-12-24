@@ -348,6 +348,9 @@ async fn ui_load_and_state_restore(
     wait_text(page, "h1", "Gerador de avatares", SHORT)
         .await
         .expect("e2e step");
+    wait_text(page, "#generateBtn", "Gerar", SHORT)
+        .await
+        .expect("e2e step");
     wait_class(page, "#stageArt", "stage-art", SHORT)
         .await
         .expect("e2e step");
@@ -436,6 +439,44 @@ async fn ui_preview_generation(
 ) -> Result<()> {
     let session = open_fallback(browser, base_url).await.expect("e2e step");
     let page = &session.page;
+    run_js(
+        page,
+        r#"(() => {
+          const group = document.getElementById("setPreview");
+          const selected = group.querySelector('[role="radio"][aria-checked="true"]');
+          group.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+          group.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+          selected.focus();
+          selected.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        })()"#,
+    )
+    .await
+    .expect("e2e step");
+    wait_value(page, "#set", "set2", SHORT)
+        .await
+        .expect("e2e step");
+    wait_attr(page, r#"[data-set="set2"]"#, "aria-checked", "true", SHORT)
+        .await
+        .expect("e2e step");
+    wait_focused(page, r#"[data-set="set2"]"#, SHORT)
+        .await
+        .expect("e2e step");
+    run_js(
+        page,
+        r#"(() => {
+          const tile = document.querySelector('[data-set="set2"]');
+          tile.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+          document.querySelector('[data-set="set1"]').focus();
+          document.querySelector('[data-set="set1"]').dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+          document.querySelector('[data-set="set5"]').focus();
+          document.querySelector('[data-set="set5"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+        })()"#,
+    )
+    .await
+    .expect("e2e step");
+    wait_value(page, "#set", "set1", SHORT)
+        .await
+        .expect("e2e step");
     click(page, r#"[data-set="set3"]"#).await.expect("e2e step");
     wait_value(page, "#set", "set3", SHORT)
         .await
@@ -451,7 +492,14 @@ async fn ui_preview_generation(
         .await
         .expect("e2e step");
     fill(page, "#seed", "e2e-success").await.expect("e2e step");
+    fill(page, "#count", "2").await.expect("e2e step");
+    wait_text(page, "#generateBtn", "Gerar avatares", SHORT)
+        .await
+        .expect("e2e step");
     fill(page, "#count", "1").await.expect("e2e step");
+    wait_text(page, "#generateBtn", "Gerar", SHORT)
+        .await
+        .expect("e2e step");
     fill(page, "#ttl_days", "2").await.expect("e2e step");
     session.block_navigation();
     click(page, "#generateBtn").await.expect("e2e step");
@@ -529,11 +577,14 @@ async fn ui_invalid_count_and_errors(
     fill(page, "#count", "1").await.expect("e2e step");
     run_js(
         page,
-        "(() => { __e2e.mockGenerate(); window.__generateStatus = 429; return true; })()",
+        "(() => { __e2e.mockGenerate(); window.__generateStatus = 429; window.__generateDelay = 250; return true; })()",
     )
     .await
     .expect("e2e step");
     click(page, "#generateBtn").await.expect("e2e step");
+    wait_text(page, "#generateBtn", "Gerando…", SHORT)
+        .await
+        .expect("e2e step");
     wait_text(
         page,
         "#status",
@@ -542,6 +593,9 @@ async fn ui_invalid_count_and_errors(
     )
     .await
     .expect("e2e step");
+    wait_text(page, "#generateBtn", "Gerar", SHORT)
+        .await
+        .expect("e2e step");
     wait_for(
         page,
         "!document.getElementById('generateBtn').disabled",
@@ -550,9 +604,12 @@ async fn ui_invalid_count_and_errors(
     )
     .await
     .expect("e2e step");
-    run_js(page, "window.__generateStatus = 500")
-        .await
-        .expect("e2e step");
+    run_js(
+        page,
+        "window.__generateStatus = 500; window.__generateDelay = 0",
+    )
+    .await
+    .expect("e2e step");
     click(page, "#generateBtn").await.expect("e2e step");
     wait_text(page, "#status", "Algo deu errado. Tente novamente.", SHORT)
         .await
@@ -625,6 +682,9 @@ async fn ui_delete_flows(
     wait_text(page, "#status", "Avatar excluído.", SHORT)
         .await
         .expect("e2e step");
+    wait_focused(page, "#galleryTitle", SHORT)
+        .await
+        .expect("e2e step");
     session.finish(coverage).await
 }
 
@@ -670,6 +730,9 @@ async fn ui_clear_all_flows(
     session.reload().await.expect("e2e step");
     wait_count(page, ".card", 0, CARD).await.expect("e2e step");
     wait_text(page, "#status", "Sessão limpa.", SHORT)
+        .await
+        .expect("e2e step");
+    wait_focused(page, "#galleryTitle", SHORT)
         .await
         .expect("e2e step");
     session.finish(coverage).await
@@ -722,6 +785,7 @@ async fn ui_archive_flows(
     for (mode, expected) in [
         ("404", "Não há avatares para baixar."),
         ("429", "Muitos pedidos. Tente de novo em um minuto."),
+        ("429-retry", "Muitos pedidos. Tente de novo em 30 s."),
         ("503-json", "25"),
         ("503-bad-json", "Algo deu errado. Tente novamente."),
         ("500", "Algo deu errado. Tente novamente."),

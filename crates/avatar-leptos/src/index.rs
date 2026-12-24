@@ -28,6 +28,7 @@ pub struct IndexProps {
     pub texts: Texts,
     pub default_ttl: i64,
     pub max_ttl: i64,
+    pub max_session_avatars: usize,
     pub avatars: Vec<AvatarView>,
 }
 
@@ -39,6 +40,7 @@ pub fn IndexPage(
     texts: Texts,
     default_ttl: i64,
     max_ttl: i64,
+    max_session_avatars: usize,
     avatars: Vec<AvatarView>,
     body_html: String,
 ) -> impl IntoView {
@@ -47,6 +49,7 @@ pub fn IndexPage(
         texts,
         default_ttl,
         max_ttl,
+        max_session_avatars,
         avatars,
     };
     let props_json = serde_json::to_string(&props).expect("index props serialize");
@@ -70,6 +73,9 @@ pub fn IndexPage(
             <body
                 data-confirm-delete=texts.confirm_delete
                 data-confirm-clear=texts.confirm_clear
+                data-generate-one=texts.generate_btn_one
+                data-generate-many=texts.generate_btn
+                data-generate-busy=texts.generate_btn_busy
                 data-msg-generating=texts.msg_generating
                 data-msg-generated=texts.msg_generated
                 data-msg-deleted=texts.msg_deleted
@@ -79,6 +85,7 @@ pub fn IndexPage(
                 data-msg-ttl-invalid=texts.msg_ttl_invalid
                 data-msg-archive-empty=texts.msg_archive_empty
                 data-msg-rate-limited=texts.msg_rate_limited
+                data-msg-rate-limited-retry=texts.msg_rate_limited_retry
                 data-msg-archive-ready=texts.msg_archive_ready
                 data-msg-archive-over-cap=texts.msg_archive_over_cap
                 data-msg-preview-unavailable=texts.preview_unavailable
@@ -189,8 +196,8 @@ fn count_field(lang: &str, texts: &Texts) -> AnyView {
     match lang {
         "en" => view! {
             <div class="field">
-                <label for="count">{texts.count_label}" (1–50)"</label>
-                <p class="sr" id="count-hint">"1 to 50"</p>
+                <label for="count">{texts.count_label}</label>
+                <p class="hint" id="count-hint">"1 to 50"</p>
                 <input
                     type="number"
                     id="count"
@@ -206,8 +213,8 @@ fn count_field(lang: &str, texts: &Texts) -> AnyView {
         .into_any(),
         _ => view! {
             <div class="field">
-                <label for="count">{texts.count_label}" (1–50)"</label>
-                <p class="sr" id="count-hint">"1 a 50"</p>
+                <label for="count">{texts.count_label}</label>
+                <p class="hint" id="count-hint">"1 a 50"</p>
                 <input
                     type="number"
                     id="count"
@@ -231,7 +238,7 @@ fn ttl_field(lang: &str, texts: &Texts, default_ttl: i64, max_ttl: i64) -> AnyVi
         "en" => view! {
             <div class="field">
                 <label for="ttl_days">{texts.ttl_label}</label>
-                <p class="sr" id="ttl-hint">"1 to 7 days"</p>
+                <p class="hint" id="ttl-hint">"1 to 7 days"</p>
                 <input
                     type="number"
                     id="ttl_days"
@@ -247,7 +254,7 @@ fn ttl_field(lang: &str, texts: &Texts, default_ttl: i64, max_ttl: i64) -> AnyVi
         _ => view! {
             <div class="field">
                 <label for="ttl_days">{texts.ttl_label}</label>
-                <p class="sr" id="ttl-hint">"1 a 7 dias"</p>
+                <p class="hint" id="ttl-hint">"1 a 7 dias"</p>
                 <input
                     type="number"
                     id="ttl_days"
@@ -268,13 +275,15 @@ fn ttl_field(lang: &str, texts: &Texts, default_ttl: i64, max_ttl: i64) -> AnyVi
 fn set_picker(texts: &Texts) -> impl IntoView {
     view! {
         <fieldset class="pick">
-            <legend>{texts.set_label}</legend>
-            <div class="tiles" id="setPreview">
+            <legend id="setLegend">{texts.set_label}</legend>
+            <div class="tiles" id="setPreview" role="radiogroup" aria-labelledby="setLegend">
                 <button
                     type="button"
                     class="tile"
                     data-set="set1"
-                    aria-pressed="true"
+                    role="radio"
+                    aria-checked="true"
+                    tabindex="0"
                     aria-label="Set 1"
                 >
                     <img
@@ -291,7 +300,9 @@ fn set_picker(texts: &Texts) -> impl IntoView {
                     type="button"
                     class="tile"
                     data-set="set2"
-                    aria-pressed="false"
+                    role="radio"
+                    aria-checked="false"
+                    tabindex="-1"
                     aria-label="Set 2"
                 >
                     <img
@@ -307,7 +318,9 @@ fn set_picker(texts: &Texts) -> impl IntoView {
                     type="button"
                     class="tile"
                     data-set="set3"
-                    aria-pressed="false"
+                    role="radio"
+                    aria-checked="false"
+                    tabindex="-1"
                     aria-label="Set 3"
                 >
                     <img
@@ -323,7 +336,9 @@ fn set_picker(texts: &Texts) -> impl IntoView {
                     type="button"
                     class="tile"
                     data-set="set4"
-                    aria-pressed="false"
+                    role="radio"
+                    aria-checked="false"
+                    tabindex="-1"
                     aria-label="Set 4"
                 >
                     <img
@@ -339,7 +354,9 @@ fn set_picker(texts: &Texts) -> impl IntoView {
                     type="button"
                     class="tile"
                     data-set="set5"
-                    aria-pressed="false"
+                    role="radio"
+                    aria-checked="false"
+                    tabindex="-1"
                     aria-label="Set 5"
                 >
                     <img
@@ -361,13 +378,15 @@ fn set_picker(texts: &Texts) -> impl IntoView {
 fn background_picker(texts: &Texts) -> impl IntoView {
     view! {
         <fieldset class="pick">
-            <legend>{texts.background_label}</legend>
-            <div class="tiles" id="bgPreview">
+            <legend id="backgroundLegend">{texts.background_label}</legend>
+            <div class="tiles" id="bgPreview" role="radiogroup" aria-labelledby="backgroundLegend">
                 <button
                     type="button"
                     class="tile"
                     data-background="bg1"
-                    aria-pressed="true"
+                    role="radio"
+                    aria-checked="true"
+                    tabindex="0"
                     aria-label="BG 1"
                 >
                     <img
@@ -383,7 +402,9 @@ fn background_picker(texts: &Texts) -> impl IntoView {
                     type="button"
                     class="tile"
                     data-background="bg2"
-                    aria-pressed="false"
+                    role="radio"
+                    aria-checked="false"
+                    tabindex="-1"
                     aria-label="BG 2"
                 >
                     <img
@@ -399,7 +420,9 @@ fn background_picker(texts: &Texts) -> impl IntoView {
                     type="button"
                     class="tile"
                     data-background="none"
-                    aria-pressed="false"
+                    role="radio"
+                    aria-checked="false"
+                    tabindex="-1"
                     aria-label=texts.bg_none
                 >
                     <img
@@ -431,7 +454,7 @@ fn form_fields(texts: &Texts, count_field: AnyView, ttl_field: AnyView) -> impl 
                     placeholder=texts.seed_placeholder
                     autocomplete="off"
                 />
-                <p class="note">{texts.seed_note}</p>
+                <p class="hint">{texts.seed_note}</p>
             </div>
             {count_field}
             <div class="field">
@@ -447,6 +470,7 @@ fn form_fields(texts: &Texts, count_field: AnyView, ttl_field: AnyView) -> impl 
                     <option value="800">"800 × 800"</option>
                     <option value="1024">"1024 × 1024"</option>
                 </select>
+                <p class="hint" aria-hidden="true"></p>
             </div>
             {ttl_field}
         </div>
@@ -455,7 +479,7 @@ fn form_fields(texts: &Texts, count_field: AnyView, ttl_field: AnyView) -> impl 
 
 /// One gallery card.
 #[cfg(feature = "ssr")]
-fn avatar_card(avatar: AvatarView, texts: &Texts) -> impl IntoView {
+fn avatar_card(avatar: AvatarView, texts: &Texts, lang: &str) -> impl IntoView {
     let AvatarView {
         id,
         seed,
@@ -466,8 +490,9 @@ fn avatar_card(avatar: AvatarView, texts: &Texts) -> impl IntoView {
         expires_at,
     } = avatar;
     let line = format!(
-        "{set} · {background} · {} {expires_at} UTC",
-        texts.expires_label
+        "{set} · {background} · {} {}",
+        texts.expires_label,
+        format_expiry(&expires_at, lang)
     );
     let download_label = format!("{} avatar {seed_short}", texts.download);
     let delete_label = format!("{} avatar {seed_short}", texts.delete);
@@ -513,8 +538,8 @@ fn preview_stage(texts: &Texts) -> impl IntoView {
         <div class="stage">
             <div class="stage-head">
                 <span>{texts.preview_label}</span>
-                <span>
-                    <span class="sr">{texts.size_label}" "</span>
+                <span class="output">
+                    <span>{texts.output_label}</span>
                     <span id="previewSize">"50 × 50 px"</span>
                 </span>
             </div>
@@ -539,11 +564,21 @@ fn preview_stage(texts: &Texts) -> impl IntoView {
 
 /// The saved-avatars section, with the empty state or the cards.
 #[cfg(feature = "ssr")]
-fn collection_section(texts: &Texts, no_avatars: bool, gallery: AnyView) -> impl IntoView {
+fn collection_section(
+    texts: &Texts,
+    no_avatars: bool,
+    shown: usize,
+    max_session_avatars: usize,
+    gallery: AnyView,
+) -> impl IntoView {
+    let title = format!(
+        "{} {} {} {}",
+        texts.gallery_title, shown, texts.gallery_of, max_session_avatars
+    );
     view! {
         <section class="collection" aria-labelledby="galleryTitle">
             <div class="collection-head">
-                <h2 id="galleryTitle" tabindex="-1">{texts.gallery_title}</h2>
+                <h2 id="galleryTitle" tabindex="-1">{title}</h2>
                 <div class="act">
                     <button
                         type="button"
@@ -590,6 +625,7 @@ fn index_body(
     texts: &Texts,
     default_ttl: i64,
     max_ttl: i64,
+    max_session_avatars: usize,
     avatars: &[AvatarView],
 ) -> impl IntoView {
     let no_avatars = avatars.is_empty();
@@ -602,7 +638,7 @@ fn index_body(
     let cards = avatars
         .iter()
         .cloned()
-        .map(|avatar| avatar_card(avatar, texts));
+        .map(|avatar| avatar_card(avatar, texts, lang));
     let gallery = if no_avatars {
         view! {
             <div class="empty">
@@ -614,7 +650,13 @@ fn index_body(
     } else {
         cards.collect_view().into_any()
     };
-    let collection = collection_section(texts, no_avatars, gallery);
+    let collection = collection_section(
+        texts,
+        no_avatars,
+        avatars.len(),
+        max_session_avatars,
+        gallery,
+    );
 
     view! {
         <a class="skip" href="#main">{texts.skip_to_content}</a>
@@ -633,7 +675,7 @@ fn index_body(
                     <input type="hidden" id="background" name="background" value="bg1"/>
                     <div class="submit">
                         <button type="submit" id="generateBtn" class="primary">
-                            {texts.generate_btn}
+                            {texts.generate_btn_one}
                         </button>
                     </div>
                 </form>
@@ -694,6 +736,30 @@ pub(crate) fn switch_language(code: &str) {
     }
 }
 
+/// Formats one RFC3339 expiry as a short date and time in the page language.
+#[cfg(feature = "ssr")]
+fn format_expiry(value: &str, lang: &str) -> String {
+    let Some((date, time)) = value.split_once('T') else {
+        return value.to_string();
+    };
+    let date_parts: Vec<&str> = date.split('-').collect();
+    let time_parts: Vec<&str> = time.trim_end_matches('Z').split(':').collect();
+    if date_parts.len() != 3
+        || date_parts.iter().any(|part| part.is_empty())
+        || time_parts.len() < 2
+    {
+        return value.to_string();
+    }
+    let (year, month, day) = (date_parts[0], date_parts[1], date_parts[2]);
+    let (hour, minute) = (time_parts[0], time_parts[1]);
+    let date = if lang == "en" {
+        format!("{month}/{day}/{year}")
+    } else {
+        format!("{day}/{month}/{year}")
+    };
+    format!("{date} {hour}:{minute}")
+}
+
 /// Renders the complete document for `GET /`.
 #[cfg(feature = "ssr")]
 #[must_use]
@@ -703,9 +769,17 @@ pub fn index_html(props: IndexProps) -> String {
         texts,
         default_ttl,
         max_ttl,
+        max_session_avatars,
         avatars,
     } = props;
-    let body = index_body(&lang, &texts, default_ttl, max_ttl, &avatars);
+    let body = index_body(
+        &lang,
+        &texts,
+        default_ttl,
+        max_ttl,
+        max_session_avatars,
+        &avatars,
+    );
     let body_html = view! { {body} }.to_html_branching();
     let page = view! {
         <IndexPage
@@ -713,6 +787,7 @@ pub fn index_html(props: IndexProps) -> String {
             texts=texts
             default_ttl=default_ttl
             max_ttl=max_ttl
+            max_session_avatars=max_session_avatars
             avatars=avatars
             body_html=body_html
         />
@@ -728,6 +803,24 @@ mod tests {
         use leptos::prelude::RenderHtml;
         let lang = Lang::parse(lang);
         leptos::prelude::view! { <LangSwitch lang/> }.to_html()
+    }
+
+    #[test]
+    fn expiry_formatting_is_short_and_localised() {
+        assert_eq!(
+            super::format_expiry("2026-12-17T15:09:00Z", "pt-br"),
+            "17/12/2026 15:09"
+        );
+        assert_eq!(
+            super::format_expiry("2026-12-17T15:09:00Z", "en"),
+            "12/17/2026 15:09"
+        );
+        assert_eq!(super::format_expiry("not-a-date", "pt-br"), "not-a-date");
+        assert_eq!(super::format_expiry("2026-12-17", "pt-br"), "2026-12-17");
+        assert_eq!(
+            super::format_expiry("2026-12-17T15", "pt-br"),
+            "2026-12-17T15"
+        );
     }
 
     #[test]

@@ -495,7 +495,7 @@ impl AppError {
             Self::BudgetExceeded { .. }
             | Self::ArchiveOverCap { .. }
             | Self::StorageUnavailable => 503,
-            Self::ArchiveTooLarge => 413,
+            Self::ArchiveTooLarge => 422,
             Self::ArchiveEmpty | Self::NotFound => 404,
             Self::UpstreamFailed | Self::PreviewUnavailable => 502,
             Self::Misconfigured | Self::Storage => 500,
@@ -833,7 +833,7 @@ mod tests {
         assert_eq!(AppError::Validation("x".into()).status(), 400);
         assert_eq!(AppError::SessionFull.status(), 400);
         assert_eq!(AppError::RateLimited.status(), 429);
-        assert_eq!(AppError::ArchiveTooLarge.status(), 413);
+        assert_eq!(AppError::ArchiveTooLarge.status(), 422);
         assert_eq!(AppError::NotFound.status(), 404);
         assert_eq!(AppError::UpstreamFailed.status(), 502);
         assert_eq!(AppError::Misconfigured.status(), 500);

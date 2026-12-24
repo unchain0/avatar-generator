@@ -279,8 +279,14 @@ async fn clear_all_empties_the_session() {
     let (status, _, _) = send(&router, get(&format!("/avatar/{id}"), None)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    let (status, _, _) = send(&router, get("/download-all", Some(&cookie))).await;
+    let (status, headers, body) = send(&router, get("/download-all", Some(&cookie))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        headers.get(header::CONTENT_TYPE).unwrap(),
+        "application/json"
+    );
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["error"], "no avatars in this session");
 }
 
 #[tokio::test]
@@ -299,8 +305,16 @@ async fn index_renders_gallery_markup() {
     assert!(html.contains(r#"id="stageArt""#));
     assert!(html.contains(r#"id="galleryTitle""#));
     assert!(html.contains("Nada salvo ainda"));
+    assert!(html.contains("Avatares salvos 0 de 100"));
     assert!(html.contains("<h1>Gerador de avatares</h1>"));
-    assert!(html.contains("<span>Gerador de Avatares RoboHash</span>"));
+    assert!(html.contains("<span>RoboHash</span>"));
+    assert!(html.contains("data-generate-one=\"Gerar\""));
+    assert!(html.contains("data-generate-busy=\"Gerando…\""));
+    assert!(html.contains(">Saída</span>"));
+    assert!(html.contains("role=\"radiogroup\""));
+    assert!(html.contains("role=\"radio\""));
+    assert!(html.contains("aria-checked=\"true\""));
+    assert!(html.contains("aria-checked=\"false\""));
     assert!(html.contains("class=\"foot\""));
 }
 
@@ -384,8 +398,10 @@ async fn index_renders_english_when_lang_cookie_set() {
     let (status, _headers, body) = send(&router, get("/", Some(cookie))).await;
     assert_eq!(status, StatusCode::OK);
     let html = String::from_utf8(body).unwrap();
-    assert!(html.contains("RoboHash Avatar Generator"));
-    assert!(html.contains("Generate avatars"));
+    assert!(html.contains("<span>RoboHash</span>"));
+    assert!(html.contains("data-generate-one=\"Generate\""));
+    assert!(html.contains("data-generate-many=\"Generate avatars\""));
+    assert!(html.contains("data-generate-busy=\"Generating…\""));
     assert!(html.contains("Download ZIP"));
 }
 
@@ -570,8 +586,9 @@ async fn index_defaults_to_pt_br_when_lang_cookie_missing() {
     let (_, _headers, body) = send(&router, get("/", None)).await;
     let html = String::from_utf8(body).unwrap();
     // Default language is pt-BR
-    assert!(html.contains("Gerador de Avatares RoboHash"));
-    assert!(html.contains("Gerar avatares"));
+    assert!(html.contains("<span>RoboHash</span>"));
+    assert!(html.contains("data-generate-one=\"Gerar\""));
+    assert!(html.contains("data-generate-many=\"Gerar avatares\""));
     assert!(html.contains("Baixar ZIP"));
 }
 
@@ -889,9 +906,14 @@ async fn download_all_rejects_an_archive_over_the_limit() {
         .await
         .unwrap();
 
-    let (status, _, body) = send(&app, get("/download-all", Some(&cookie))).await;
-    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(String::from_utf8_lossy(&body).contains("archive too large"));
+    let (status, headers, body) = send(&app, get("/download-all", Some(&cookie))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        headers.get(header::CONTENT_TYPE).unwrap(),
+        "application/json"
+    );
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["error"], "archive too large");
 }
 
 #[tokio::test]
@@ -1162,8 +1184,9 @@ async fn download_all_has_its_own_rate_limit() {
     let (first, _, _) = send(&app, get("/download-all", Some(&cookie))).await;
     assert_eq!(first, StatusCode::OK);
 
-    let (second, _, payload) = send(&app, get("/download-all", Some(&cookie))).await;
+    let (second, headers, payload) = send(&app, get("/download-all", Some(&cookie))).await;
     assert_eq!(second, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(headers.get("retry-after").unwrap(), "60");
     assert!(String::from_utf8_lossy(&payload).contains("archive rate limit"));
 }
 
@@ -1189,8 +1212,9 @@ async fn download_all_refuses_while_another_archive_holds_the_slot() {
         .clone()
         .try_acquire_owned()
         .expect("the archive slot starts free");
-    let (status, _, payload) = send(&app, get("/download-all", Some(&cookie))).await;
+    let (status, headers, payload) = send(&app, get("/download-all", Some(&cookie))).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(headers.get("retry-after").unwrap(), "60");
     assert!(String::from_utf8_lossy(&payload).contains("another archive"));
 }
 
@@ -1293,12 +1317,12 @@ async fn quantity_label_states_the_allowed_range_in_both_languages() {
 
     let (_, _, html) = send(&app, get("/", None)).await;
     let html = String::from_utf8(html).unwrap();
-    assert!(html.contains(r#"<p class="sr" id="count-hint">1 a 50</p>"#));
+    assert!(html.contains(r#"<p class="hint" id="count-hint">1 a 50</p>"#));
     assert!(html.contains(r#"aria-describedby="count-hint""#));
 
     let (_, _, html) = send(&app, get("/", Some("lang=en"))).await;
     let html = String::from_utf8(html).unwrap();
-    assert!(html.contains(r#"<p class="sr" id="count-hint">1 to 50</p>"#));
+    assert!(html.contains(r#"<p class="hint" id="count-hint">1 to 50</p>"#));
     assert!(html.contains(r#"<nav class="lang" aria-label="Language">"#));
 }
 
@@ -1546,13 +1570,13 @@ async fn ttl_field_states_its_range_and_the_gallery_title_takes_focus() {
 
     let (_, _, body) = send(&app, get("/", None)).await;
     let html = String::from_utf8(body).unwrap();
-    assert!(html.contains(r#"<p class="sr" id="ttl-hint">1 a 7 dias</p>"#));
+    assert!(html.contains(r#"<p class="hint" id="ttl-hint">1 a 7 dias</p>"#));
     assert!(html.contains(r#"aria-describedby="ttl-hint""#));
     assert!(html.contains(r#"<h2 id="galleryTitle" tabindex="-1">"#));
 
     let (_, _, body) = send(&app, get("/", Some("lang=en"))).await;
     let html = String::from_utf8(body).unwrap();
-    assert!(html.contains(r#"<p class="sr" id="ttl-hint">1 to 7 days</p>"#));
+    assert!(html.contains(r#"<p class="hint" id="ttl-hint">1 to 7 days</p>"#));
 }
 
 #[tokio::test]

@@ -11,7 +11,7 @@ use axum::{
     extract::{ConnectInfo, Path as AxumPath, Query, State},
     http::{
         HeaderMap, HeaderValue, StatusCode,
-        header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, SET_COOKIE},
+        header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, RETRY_AFTER, SET_COOKIE},
     },
     response::{Html, IntoResponse, Response},
 };
@@ -90,6 +90,7 @@ pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Respons
         texts: current_lang.texts(),
         default_ttl: state.config.default_ttl_days,
         max_ttl: crate::models::MAX_TTL_DAYS,
+        max_session_avatars: crate::models::MAX_SESSION_AVATARS,
         avatars,
     });
 
@@ -693,9 +694,21 @@ fn archive_response(entries: &[(String, Vec<u8>)]) -> Response {
             .into_response(),
         Err(error) => {
             error!("failed to build archive: {error}");
-            (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response()
+            json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
         }
     }
+}
+
+fn json_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(serde_json::json!({ "error": message }))).into_response()
+}
+
+fn rate_limited_json(message: &str) -> Response {
+    let mut response = json_error(StatusCode::TOO_MANY_REQUESTS, message);
+    response
+        .headers_mut()
+        .insert(RETRY_AFTER, HeaderValue::from_static("60"));
+    response
 }
 
 pub async fn download_all(
@@ -708,47 +721,35 @@ pub async fn download_all(
         Ok(records) => records,
         Err(error) => {
             error!("failed to list session {session}: {error}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response();
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error");
         }
     };
     if records.is_empty() {
-        return (StatusCode::NOT_FOUND, "no avatars in this session").into_response();
+        return json_error(StatusCode::NOT_FOUND, "no avatars in this session");
     }
 
     let client = crate::proxy::client_ip(&headers, peer, &state.config.trusted_proxies);
     if !state.archive_rate.check(&client.to_string()) {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(serde_json::json!({ "error": "archive rate limit exceeded" })),
-        )
-            .into_response();
+        return rate_limited_json("archive rate limit exceeded");
     }
 
     // One archive at a time: building one reads every PNG and holds the whole
     // ZIP in memory, so a second caller waits at the door instead of doubling
     // the peak.
     let Ok(_archive_slot) = state.archive_semaphore.clone().try_acquire_owned() else {
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(serde_json::json!({ "error": "another archive is being built" })),
-        )
-            .into_response();
+        return rate_limited_json("another archive is being built");
     };
 
     let total_size: u64 = records.iter().map(|record| record.bytes).sum();
     if total_size > u64::try_from(crate::models::MAX_ARCHIVE_BYTES).unwrap_or(u64::MAX) {
-        return (
-            StatusCode::PAYLOAD_TOO_LARGE,
-            Json(serde_json::json!({ "error": "archive too large" })),
-        )
-            .into_response();
+        return json_error(StatusCode::UNPROCESSABLE_ENTITY, "archive too large");
     }
 
     let entries = match state.store.read_session_images(&records).await {
         Ok(entries) => entries,
         Err(error) => {
             error!("failed to read session images: {error}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "internal error").into_response();
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal error");
         }
     };
     archive_response(&entries)

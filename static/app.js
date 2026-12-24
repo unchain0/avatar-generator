@@ -11,6 +11,8 @@
     const previewSize = document.getElementById("previewSize");
     const FORM_STATE = "avatar-form-state";
     const PENDING_STATUS = "avatar-pending-status";
+    const FOCUS_AFTER_RELOAD = "avatar-focus-after-reload";
+    const RADIO_KEYS = ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "Home", "End"];
     const SETS = ["set1", "set2", "set3", "set4", "set5"];
     const BACKGROUNDS = ["bg1", "bg2", "none"];
 
@@ -56,7 +58,13 @@
         });
     }
 
+    function syncGenerateLabel() {
+        const count = parseInt(valueOf("count"), 10);
+        generateBtn.textContent = count === 1 ? body.dataset.generateOne : body.dataset.generateMany;
+    }
+
     function saveFormState() {
+        syncGenerateLabel();
         const state = {
             set: valueOf("set"),
             background: valueOf("background"),
@@ -96,12 +104,25 @@
         if (known) size.value = state.size;
     }
 
-    function reloadWithMessage(message) {
+    function reloadWithMessage(message, focusId) {
         saveFormState();
         try {
             sessionStorage.setItem(PENDING_STATUS, message);
+            if (focusId) sessionStorage.setItem(FOCUS_AFTER_RELOAD, focusId);
         } catch (ignore) {}
         window.location.reload();
+    }
+
+    function restoreFocus() {
+        let target = null;
+        try {
+            target = sessionStorage.getItem(FOCUS_AFTER_RELOAD);
+            sessionStorage.removeItem(FOCUS_AFTER_RELOAD);
+        } catch (ignore) {}
+        if (target) {
+            const element = document.getElementById(target);
+            if (element) element.focus();
+        }
     }
 
     // A live region created empty and filled after load is announced; text
@@ -145,16 +166,39 @@
         const selectedBackground = valueOf("background");
 
         document.querySelectorAll("#setPreview [data-set]").forEach(function (tile) {
-            tile.setAttribute("aria-pressed", String(tile.dataset.set === selectedSet));
+            const selected = tile.dataset.set === selectedSet;
+            tile.setAttribute("aria-checked", String(selected));
+            tile.tabIndex = selected ? 0 : -1;
         });
 
         document.querySelectorAll("#bgPreview [data-background]").forEach(function (tile) {
-            tile.setAttribute("aria-pressed", String(tile.dataset.background === selectedBackground));
+            const selected = tile.dataset.background === selectedBackground;
+            tile.setAttribute("aria-checked", String(selected));
+            tile.tabIndex = selected ? 0 : -1;
         });
 
         currentPreview.src = previewPath(selectedSet, selectedBackground, 848);
         previewSize.textContent = valueOf("size") + " × " + valueOf("size") + " px";
         stageArt.setAttribute("aria-busy", "true");
+    }
+
+    function bindRadioGroup(groupId) {
+        const group = document.getElementById(groupId);
+        if (!group) return;
+        group.addEventListener("keydown", function (event) {
+            if (!RADIO_KEYS.includes(event.key)) return;
+            const tiles = Array.from(group.querySelectorAll('[role="radio"]'));
+            const current = tiles.indexOf(document.activeElement);
+            if (current < 0) return;
+            let next = current;
+            if (event.key === "Home") next = 0;
+            else if (event.key === "End") next = tiles.length - 1;
+            else if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (current + 1) % tiles.length;
+            else next = (current + tiles.length - 1) % tiles.length;
+            event.preventDefault();
+            tiles[next].click();
+            tiles[next].focus();
+        });
     }
 
     async function generate(event) {
@@ -183,6 +227,7 @@
 
         generateBtn.disabled = true;
         generateBtn.setAttribute("aria-busy", "true");
+        generateBtn.textContent = body.dataset.generateBusy;
         setStatus(body.dataset.msgGenerating, false);
         try {
             const response = await fetch("/generate", {
@@ -202,6 +247,7 @@
             setStatus(statusText(error), true);
             generateBtn.disabled = false;
             generateBtn.removeAttribute("aria-busy");
+            syncGenerateLabel();
         }
     }
 
@@ -220,7 +266,7 @@
             if (card) card.remove();
             const remaining = gallery.querySelector(".card");
             if (!remaining) {
-                reloadWithMessage(body.dataset.msgDeleted);
+                reloadWithMessage(body.dataset.msgDeleted, "galleryTitle");
                 return;
             }
             setStatus(body.dataset.msgDeleted, false);
@@ -237,7 +283,7 @@
         try {
             const response = await fetch("/clear-all", { method: "POST" });
             if (!response.ok) throw pageError(body.dataset.msgError);
-            reloadWithMessage(body.dataset.msgCleared);
+            reloadWithMessage(body.dataset.msgCleared, "galleryTitle");
         } catch (error) {
             setStatus(statusText(error), true);
         }
@@ -247,7 +293,16 @@
     // way out instead of the generic error: retrying cannot shrink a session.
     async function archiveError(response) {
         if (response.status === 404) return body.dataset.msgArchiveEmpty;
-        if (response.status === 429) return body.dataset.msgRateLimited;
+        if (response.status === 429) {
+            const seconds = parseInt(response.headers.get("Retry-After") || "", 10);
+            if (Number.isFinite(seconds) && seconds > 0) {
+                return (body.dataset.msgRateLimitedRetry || body.dataset.msgRateLimited).replace(
+                    "{seconds}",
+                    String(seconds)
+                );
+            }
+            return body.dataset.msgRateLimited;
+        }
         const template = body.dataset.msgArchiveOverCap;
         if (response.status === 503 && template) {
             let payload = null;
@@ -324,8 +379,12 @@
     restoreFormState();
     trackPreviewErrors();
     bindTranslatedValidity();
+    bindRadioGroup("setPreview");
+    bindRadioGroup("bgPreview");
     updatePreviews();
+    syncGenerateLabel();
     announcePendingStatus();
+    restoreFocus();
 
     // With the Leptos bundle loaded the form submits through the server
     // function; without it this handler is the one that speaks JSON.

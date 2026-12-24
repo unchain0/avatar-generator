@@ -193,13 +193,25 @@ fn set_generate_button(document: &web_sys::Document, busy: bool) {
     let Ok(button) = button.dyn_into::<web_sys::HtmlElement>() else {
         return;
     };
-    if busy {
+    let label = if busy {
         let _ = button.set_attribute("disabled", "true");
         let _ = button.set_attribute("aria-busy", "true");
+        body_message("data-generate-busy")
     } else {
         let _ = button.remove_attribute("disabled");
         let _ = button.remove_attribute("aria-busy");
-    }
+        let count = document
+            .get_element_by_id("count")
+            .and_then(|element| element.dyn_into::<web_sys::HtmlInputElement>().ok())
+            .and_then(|input| input.value().parse::<u32>().ok())
+            .unwrap_or(0);
+        if count == 1 {
+            body_message("data-generate-one")
+        } else {
+            body_message("data-generate-many")
+        }
+    };
+    button.set_text_content(Some(&label));
 }
 
 #[cfg(feature = "hydrate")]
@@ -211,10 +223,10 @@ fn reload_window() {
 
 #[cfg(feature = "hydrate")]
 fn report_generate_failure(document: &web_sys::Document, failure: GenerateFailure) {
-    let message = if failure.message.trim().is_empty() {
-        body_message("data-msg-error")
+    let message = if failure.status == 429 {
+        body_message("data-msg-rate-limited")
     } else {
-        failure.message
+        body_message("data-msg-error")
     };
     set_status(&message);
     set_generate_button(document, false);

@@ -3,8 +3,8 @@
 //! attribute there is part of the contract.
 
 use crate::contract::{
-    AvatarOptions, AvatarRecord, AvatarView, Background, FREE_MAX_BATCH, MAX_TTL_DAYS, RoboSet,
-    VALID_SIZES,
+    AvatarOptions, AvatarRecord, AvatarView, Background, FREE_MAX_BATCH, MAX_SESSION_AVATARS,
+    MAX_TTL_DAYS, RoboSet, VALID_SIZES,
 };
 use crate::texts::{EN, PT_BR, Texts};
 use serde::Serialize;
@@ -69,6 +69,9 @@ pub fn render_page(model: &PageModel) -> String {
     for (name, value) in [
         ("data-confirm-delete", texts.confirm_delete),
         ("data-confirm-clear", texts.confirm_clear),
+        ("data-generate-one", texts.generate_btn_one),
+        ("data-generate-many", texts.generate_btn),
+        ("data-generate-busy", texts.generate_btn_busy),
         ("data-msg-generating", texts.msg_generating),
         ("data-msg-generated", texts.msg_generated),
         ("data-msg-deleted", texts.msg_deleted),
@@ -78,6 +81,7 @@ pub fn render_page(model: &PageModel) -> String {
         ("data-msg-ttl-invalid", texts.msg_ttl_invalid),
         ("data-msg-archive-empty", texts.msg_archive_empty),
         ("data-msg-rate-limited", texts.msg_rate_limited),
+        ("data-msg-rate-limited-retry", texts.msg_rate_limited_retry),
         ("data-msg-archive-ready", texts.msg_archive_ready),
         ("data-msg-archive-over-cap", texts.msg_archive_over_cap),
         ("data-msg-preview-unavailable", texts.preview_unavailable),
@@ -103,7 +107,7 @@ pub fn render_page(model: &PageModel) -> String {
 
     push_workspace(&mut html, &texts, model.default_ttl, model.max_ttl);
     html.push_str("<p id=\"status\" class=\"status\" role=\"status\" aria-live=\"polite\"></p>");
-    push_collection(&mut html, &texts, &model.avatars);
+    push_collection(&mut html, &texts, &model.avatars, lang);
     html.push_str("</main>");
 
     html.push_str("<footer class=\"foot\"><span>");
@@ -154,16 +158,16 @@ fn push_workspace(html: &mut String, texts: &Texts, default_ttl: i64, max_ttl: i
     html.push_str(
         "<div class=\"submit\"><button type=\"submit\" id=\"generateBtn\" class=\"primary\">",
     );
-    html.push_str(&escape_text(texts.generate_btn));
+    html.push_str(&escape_text(texts.generate_btn_one));
     html.push_str("</button></div></form>");
     push_stage(html, texts);
     html.push_str("</section>");
 }
 
 fn push_pickers(html: &mut String, texts: &Texts) {
-    html.push_str("<fieldset class=\"pick\"><legend>");
+    html.push_str("<fieldset class=\"pick\"><legend id=\"setLegend\">");
     html.push_str(&escape_text(texts.set_label));
-    html.push_str("</legend><div class=\"tiles\" id=\"setPreview\">");
+    html.push_str("</legend><div class=\"tiles\" id=\"setPreview\" role=\"radiogroup\" aria-labelledby=\"setLegend\">");
     for set in [
         (RoboSet::Set1, "Set 1"),
         (RoboSet::Set2, "Set 2"),
@@ -181,9 +185,9 @@ fn push_pickers(html: &mut String, texts: &Texts) {
             pressed,
         );
     }
-    html.push_str("</div></fieldset><fieldset class=\"pick\"><legend>");
+    html.push_str("</div></fieldset><fieldset class=\"pick\"><legend id=\"backgroundLegend\">");
     html.push_str(&escape_text(texts.background_label));
-    html.push_str("</legend><div class=\"tiles\" id=\"bgPreview\">");
+    html.push_str("</legend><div class=\"tiles\" id=\"bgPreview\" role=\"radiogroup\" aria-labelledby=\"backgroundLegend\">");
     for (background, label) in [
         (Background::Bg1, "BG 1"),
         (Background::Bg2, "BG 2"),
@@ -212,15 +216,13 @@ fn push_fields(html: &mut String, texts: &Texts, default_ttl: i64, max_ttl: i64)
         "</label><input type=\"text\" id=\"seed\" name=\"seed\" maxlength=\"128\" placeholder=\"",
     );
     html.push_str(&escape_attr(texts.seed_placeholder));
-    html.push_str("\" autocomplete=\"off\"/><p class=\"note\">");
+    html.push_str("\" autocomplete=\"off\"/><p class=\"hint\">");
     html.push_str(&escape_text(texts.seed_note));
     html.push_str("</p></div>");
 
     html.push_str("<div class=\"field\"><label for=\"count\">");
     html.push_str(&escape_text(texts.count_label));
-    html.push_str(" (1–");
-    html.push_str(&FREE_MAX_BATCH.to_string());
-    html.push_str(")</label><p class=\"sr\" id=\"count-hint\">");
+    html.push_str("</label><p class=\"hint\" id=\"count-hint\">");
     html.push_str(&escape_text(texts.count_hint));
     html.push_str("</p><input type=\"number\" id=\"count\" name=\"count\" min=\"1\" max=\"");
     html.push_str(&FREE_MAX_BATCH.to_string());
@@ -232,11 +234,11 @@ fn push_fields(html: &mut String, texts: &Texts, default_ttl: i64, max_ttl: i64)
     for size in VALID_SIZES {
         let _ = write!(html, "<option value=\"{size}\">{size} × {size}</option>");
     }
-    html.push_str("</select></div>");
+    html.push_str("</select><p class=\"hint\" aria-hidden=\"true\"></p></div>");
 
     html.push_str("<div class=\"field\"><label for=\"ttl_days\">");
     html.push_str(&escape_text(texts.ttl_label));
-    html.push_str("</label><p class=\"sr\" id=\"ttl-hint\">");
+    html.push_str("</label><p class=\"hint\" id=\"ttl-hint\">");
     html.push_str(&escape_text(texts.ttl_hint));
     html.push_str("</p><input type=\"number\" id=\"ttl_days\" name=\"ttl_days\" min=\"1\" max=\"");
     html.push_str(&max_ttl.to_string());
@@ -248,9 +250,9 @@ fn push_fields(html: &mut String, texts: &Texts, default_ttl: i64, max_ttl: i64)
 fn push_stage(html: &mut String, texts: &Texts) {
     html.push_str("<div class=\"stage\"><div class=\"stage-head\"><span>");
     html.push_str(&escape_text(texts.preview_label));
-    html.push_str("</span><span><span class=\"sr\">");
-    html.push_str(&escape_text(texts.size_label));
-    html.push_str(" </span><span id=\"previewSize\">50 × 50 px</span></span></div>");
+    html.push_str("</span><span class=\"output\"><span>");
+    html.push_str(&escape_text(texts.output_label));
+    html.push_str("</span><span id=\"previewSize\">50 × 50 px</span></span></div>");
     html.push_str("<div class=\"stage-art\" id=\"stageArt\" aria-busy=\"true\">");
     html.push_str(
         "<img id=\"currentPreview\" src=\"/preview?set=set1&background=bg1&size=848\" alt=\"",
@@ -270,20 +272,22 @@ fn push_tile(
     value: &str,
     label: &str,
     preview: &str,
-    pressed: bool,
+    checked: bool,
 ) {
-    html.push_str("<button type=\"button\" class=\"tile\" data-");
+    html.push_str("<button type=\"button\" class=\"tile\" role=\"radio\" aria-checked=\"");
+    html.push_str(if checked { "true" } else { "false" });
+    html.push_str("\" tabindex=\"");
+    html.push_str(if checked { "0" } else { "-1" });
+    html.push_str("\" data-");
     html.push_str(kind);
     html.push_str("=\"");
     html.push_str(value);
-    html.push_str("\" aria-pressed=\"");
-    html.push_str(if pressed { "true" } else { "false" });
     html.push_str("\" aria-label=\"");
     html.push_str(label);
     html.push_str("\"><img src=\"");
     html.push_str(preview);
     html.push_str("\" alt=\"\" width=\"56\" height=\"56\"");
-    if pressed && kind == "set" {
+    if checked && kind == "set" {
         html.push_str(" fetchpriority=\"high\"");
     }
     html.push_str("/><span>");
@@ -291,10 +295,17 @@ fn push_tile(
     html.push_str("</span><svg class=\"tick\" aria-hidden=\"true\" width=\"14\" height=\"14\" viewBox=\"0 0 16 16\"><path d=\"M3 8.5l3.2 3.2L13 5\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button>");
 }
 
-fn push_collection(html: &mut String, texts: &Texts, avatars: &[AvatarView]) {
+fn push_collection(html: &mut String, texts: &Texts, avatars: &[AvatarView], lang: &str) {
     let empty = avatars.is_empty();
+    let title = format!(
+        "{} {} {} {}",
+        texts.gallery_title,
+        avatars.len(),
+        texts.gallery_of,
+        MAX_SESSION_AVATARS
+    );
     html.push_str("<section class=\"collection\" aria-labelledby=\"galleryTitle\"><div class=\"collection-head\"><h2 id=\"galleryTitle\" tabindex=\"-1\">");
-    html.push_str(&escape_text(texts.gallery_title));
+    html.push_str(&escape_text(&title));
     html.push_str(
         "</h2><div class=\"act\"><button type=\"button\" id=\"downloadAllBtn\" class=\"ghost\"",
     );
@@ -318,16 +329,41 @@ fn push_collection(html: &mut String, texts: &Texts, avatars: &[AvatarView]) {
         html.push_str("</div>");
     } else {
         for avatar in avatars {
-            push_card(html, texts, avatar);
+            push_card(html, texts, avatar, lang);
         }
     }
     html.push_str("</div></section>");
 }
 
-fn push_card(html: &mut String, texts: &Texts, avatar: &AvatarView) {
+fn format_expiry(value: &str, lang: &str) -> String {
+    let Some((date, time)) = value.split_once('T') else {
+        return value.to_string();
+    };
+    let date_parts: Vec<&str> = date.split('-').collect();
+    let time_parts: Vec<&str> = time.trim_end_matches('Z').split(':').collect();
+    if date_parts.len() != 3
+        || date_parts.iter().any(|part| part.is_empty())
+        || time_parts.len() < 2
+    {
+        return value.to_string();
+    }
+    let (year, month, day) = (date_parts[0], date_parts[1], date_parts[2]);
+    let (hour, minute) = (time_parts[0], time_parts[1]);
+    let date = if lang == "en" {
+        format!("{month}/{day}/{year}")
+    } else {
+        format!("{day}/{month}/{year}")
+    };
+    format!("{date} {hour}:{minute}")
+}
+
+fn push_card(html: &mut String, texts: &Texts, avatar: &AvatarView, lang: &str) {
     let line = format!(
-        "{} · {} · {} {} UTC",
-        avatar.set, avatar.background, texts.expires_label, avatar.expires_at
+        "{} · {} · {} {}",
+        avatar.set,
+        avatar.background,
+        texts.expires_label,
+        format_expiry(&avatar.expires_at, lang)
     );
     let download_label = format!("{} avatar {}", texts.download, avatar.seed_short);
     let delete_label = format!("{} avatar {}", texts.delete, avatar.seed_short);
@@ -473,7 +509,11 @@ mod tests {
             "data-msg-invalid",
             "data-msg-ttl-invalid",
             "data-msg-archive-empty",
+            "data-generate-one",
+            "data-generate-many",
+            "data-generate-busy",
             "data-msg-rate-limited",
+            "data-msg-rate-limited-retry",
             "data-msg-archive-ready",
             "data-msg-archive-over-cap",
             "data-msg-preview-unavailable",
@@ -512,8 +552,13 @@ mod tests {
         let en = page("en", &[]);
         assert!(pt.contains("<html lang=\"pt-br\">"));
         assert!(en.contains("<html lang=\"en\">"));
-        assert!(pt.contains(">Gerar avatares</button>"));
-        assert!(en.contains(">Generate avatars</button>"));
+        assert!(pt.contains(">Gerar</button>"));
+        assert!(en.contains(">Generate</button>"));
+        assert!(pt.contains("Avatares salvos 0 de 100"));
+        assert!(en.contains("Saved avatars 0 of 100"));
+        assert!(pt.contains("role=\"radiogroup\""));
+        assert!(pt.contains("role=\"radio\""));
+        assert!(pt.contains("aria-checked=\"true\" tabindex=\"0\""));
         assert!(pt.contains(
             "data-lang=\"pt-br\" aria-label=\"Português (PT)\" aria-pressed=\"true\" class=\"on\""
         ));
@@ -536,7 +581,7 @@ mod tests {
         ] {
             let html = page(lang, &[]);
             assert!(
-                html.contains(&format!("id=\"count-hint\">{hint}<")),
+                html.contains(&format!("class=\"hint\" id=\"count-hint\">{hint}<")),
                 "count hint must promise {hint} ({lang})"
             );
             assert!(
@@ -549,6 +594,24 @@ mod tests {
             );
             assert!(!html.contains("1 a 50") && !html.contains("1 to 50"));
         }
+    }
+
+    #[test]
+    fn expiry_formatting_is_short_and_localised() {
+        assert_eq!(
+            format_expiry("2026-12-17T15:09:00Z", "pt-br"),
+            "17/12/2026 15:09"
+        );
+        assert_eq!(
+            format_expiry("2026-12-17T15:09:00Z", "en"),
+            "12/17/2026 15:09"
+        );
+        assert_eq!(format_expiry("not-a-date", "pt-br"), "not-a-date");
+        assert_eq!(format_expiry("2026-12-17", "pt-br"), "2026-12-17");
+        assert_eq!(format_expiry("2026-12-17T15", "pt-br"), "2026-12-17T15");
+        let html = page("pt-br", &records());
+        assert!(html.contains("expira em "));
+        assert!(!html.contains(" UTC"));
     }
 
     #[test]

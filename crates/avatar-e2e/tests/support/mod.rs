@@ -100,6 +100,9 @@ const HELPERS_JS: &str = r#"
       window.fetch = async (input, init) => {
         const url = typeof input === "string" ? input : input.url;
         if (url === "/generate" && window.__generateStatus) {
+          if (window.__generateDelay) {
+            await new Promise((resolve) => setTimeout(resolve, window.__generateDelay));
+          }
           return new Response("failed", { status: window.__generateStatus });
         }
         return real(input, init);
@@ -132,8 +135,19 @@ const HELPERS_JS: &str = r#"
         if (url !== "/download-all") return real(input, init);
         const mode = window.__archiveMode || "pass";
         if (mode === "pass") return real(input, init);
-        if (mode === "404") return new Response("none", { status: 404 });
-        if (mode === "429") return new Response("slow down", { status: 429 });
+        if (mode === "404") {
+          return new Response(JSON.stringify({ error: "no avatars in this session" }), {
+            status: 404,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (mode === "429") return new Response(JSON.stringify({ error: "slow" }), { status: 429 });
+        if (mode === "429-retry") {
+          return new Response(JSON.stringify({ error: "slow" }), {
+            status: 429,
+            headers: { "content-type": "application/json", "retry-after": "30" },
+          });
+        }
         if (mode === "503-json") {
           return new Response(JSON.stringify({ code: "archive_over_cap", cap: 25 }), {
             status: 503,
